@@ -78,8 +78,15 @@ function loadData(sheet) {
         { id: 4, name: 'Yernar Personal', amount: 2000 },
         { id: 5, name: 'Error Budget', amount: 3160 }
       ],
+      investments: [
+        { id: 'emergency', name: 'Emergency Fund', amount: 30000, icon: '🏦' },
+        { id: 'stocks', name: 'Stock Portfolio', amount: 20000, icon: '📈' },
+        { id: 'crypto', name: 'Crypto', amount: 5000, icon: '₿' },
+        { id: 'realestate', name: 'Real Estate', amount: 0, icon: '🏠' }
+      ],
       debts: [],
-      history: []
+      history: [],
+      salaryAddedToSavings: { month: null, year: null, added: false }
     };
   }
   return JSON.parse(cell);
