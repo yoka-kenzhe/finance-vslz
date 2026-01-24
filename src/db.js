@@ -67,8 +67,13 @@ export function loadData() {
     } catch (e) {
         console.error('Failed to load data:', e);
     }
-    // First time - seed with default data
-    saveData(DEFAULT_DATA);
+    // First time - seed localStorage with defaults ONLY (don't sync to Google Sheets!)
+    // This prevents new browsers from overwriting cloud data before loadDataAsync runs
+    try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(DEFAULT_DATA));
+    } catch (e) {
+        console.error('Failed to seed localStorage:', e);
+    }
     return DEFAULT_DATA;
 }
 
