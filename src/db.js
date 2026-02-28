@@ -253,6 +253,17 @@ export function getTotalIncome(data) {
     return data.incomes.reduce((sum, i) => sum + i.amount, 0);
 }
 
+export function getIncomesForMonth(data, year, month) {
+    return data.incomes.filter(i => {
+        const d = new Date(i.date);
+        return d.getFullYear() === year && d.getMonth() === month;
+    });
+}
+
+export function getTotalIncomeForMonth(data, year, month) {
+    return getIncomesForMonth(data, year, month).reduce((sum, i) => sum + i.amount, 0);
+}
+
 export function getTotalExpenses(data) {
     return data.expenses.reduce((sum, e) => sum + e.amount, 0);
 }

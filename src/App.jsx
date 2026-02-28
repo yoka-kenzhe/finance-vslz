@@ -21,6 +21,8 @@ import {
     deleteDebt,
     getTotalIncome,
     getTotalExpenses,
+    getIncomesForMonth,
+    getTotalIncomeForMonth,
     isGoogleSheetsEnabled,
     setSalaryAddedToSavings,
     isSalaryAddedThisMonth,
@@ -110,7 +112,12 @@ function App() {
         );
     }
 
-    const totalIncome = getTotalIncome(data);
+    const now = new Date();
+    const currentYear = now.getFullYear();
+    const currentMonth = now.getMonth();
+
+    const monthlyIncomes = getIncomesForMonth(data, currentYear, currentMonth);
+    const totalIncome = getTotalIncomeForMonth(data, currentYear, currentMonth);
     const totalExpenses = getTotalExpenses(data);
 
     const renderContent = () => {
@@ -125,7 +132,7 @@ function App() {
                         transition={{ duration: 0.3 }}
                     >
                         <IncomeCelebration
-                            incomes={data.incomes}
+                            incomes={monthlyIncomes}
                             totalIncome={totalIncome}
                             totalExpenses={totalExpenses}
                             salaryAdded={isSalaryAddedThisMonth(data)}
