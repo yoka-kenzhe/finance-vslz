@@ -208,6 +208,41 @@ export function deleteDebt(data, debtId) {
 // ============================================
 // EXPENSE TRACKING
 // ============================================
+export function addExpense(data, expense) {
+    const newExpense = {
+        id: Date.now(),
+        name: expense.name,
+        amount: parseFloat(expense.amount),
+        paid: false
+    };
+    const newData = {
+        ...data,
+        expenses: [...data.expenses, newExpense]
+    };
+    saveData(newData);
+    return newData;
+}
+
+export function updateExpense(data, expenseId, updates) {
+    const newData = {
+        ...data,
+        expenses: data.expenses.map(e =>
+            e.id === expenseId ? { ...e, ...updates, amount: updates.amount !== undefined ? parseFloat(updates.amount) : e.amount } : e
+        )
+    };
+    saveData(newData);
+    return newData;
+}
+
+export function deleteExpense(data, expenseId) {
+    const newData = {
+        ...data,
+        expenses: data.expenses.filter(e => e.id !== expenseId)
+    };
+    saveData(newData);
+    return newData;
+}
+
 export function toggleExpensePaid(data, expenseId) {
     const newData = {
         ...data,

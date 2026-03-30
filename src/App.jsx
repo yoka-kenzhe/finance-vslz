@@ -27,7 +27,10 @@ import {
     setSalaryAddedToSavings,
     isSalaryAddedThisMonth,
     toggleExpensePaid,
-    updateInvestment
+    updateInvestment,
+    addExpense,
+    updateExpense,
+    deleteExpense
 } from './db';
 import { getExchangeRate } from './currencyService';
 
@@ -97,6 +100,21 @@ function App() {
         setData(newData);
     };
 
+    const handleAddExpense = (expense) => {
+        const newData = addExpense(data, expense);
+        setData(newData);
+    };
+
+    const handleUpdateExpense = (expenseId, updates) => {
+        const newData = updateExpense(data, expenseId, updates);
+        setData(newData);
+    };
+
+    const handleDeleteExpense = (expenseId) => {
+        const newData = deleteExpense(data, expenseId);
+        setData(newData);
+    };
+
     if (loading || !data) {
         return (
             <div className="app-container" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -159,6 +177,9 @@ function App() {
                                 const newData = toggleExpensePaid(data, expenseId);
                                 setData(newData);
                             }}
+                            onAddExpense={handleAddExpense}
+                            onUpdateExpense={handleUpdateExpense}
+                            onDeleteExpense={handleDeleteExpense}
                         />
                         <DebtsTable
                             debts={data.debts}
