@@ -41,6 +41,43 @@ export async function getExchangeRate() {
     return FALLBACK_RATE;
 }
 
+export async function getExchangeRates() {
+    try {
+        const cached = localStorage.getItem('exchange_rates_v2_cache');
+        if (cached) {
+            const { rates, timestamp } = JSON.parse(cached);
+            if (Date.now() - timestamp < CACHE_DURATION) {
+                return rates;
+            }
+        }
+    } catch (e) {
+        console.error('Cache read error:', e);
+    }
+
+    try {
+        const response = await fetch('https://api.exchangerate-api.com/v4/latest/USD');
+        if (response.ok) {
+            const data = await response.json();
+            const rates = {
+                PLN: data.rates.PLN,
+                KZT: data.rates.KZT
+            };
+
+            localStorage.setItem('exchange_rates_v2_cache', JSON.stringify({
+                rates,
+                timestamp: Date.now()
+            }));
+
+            return rates;
+        }
+    } catch (e) {
+        console.error('Failed to fetch exchange rates:', e);
+    }
+
+    return { PLN: FALLBACK_RATE, KZT: 450.0 };
+}
+
+
 export function plnToUsd(plnAmount, rate) {
     return plnAmount / rate;
 }

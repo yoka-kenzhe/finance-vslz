@@ -1,10 +1,18 @@
 import { motion } from 'framer-motion';
 import { Target, TrendingUp, Calendar, AlertTriangle } from 'lucide-react';
 
-export default function GoalTracker({ savings, exchangeRate, totalIncome, totalExpenses, debts = [] }) {
+export default function GoalTracker({ savings, exchangeRate, exchangeRates, totalIncome, totalExpenses, debts = [] }) {
     const GOAL_USD = 100000;
-    const goalPLN = GOAL_USD * exchangeRate;
-    const savingsUSD = savings / exchangeRate;
+    const ratePLN = exchangeRates?.PLN || exchangeRate || 3.7;
+    const rateKZT = exchangeRates?.KZT || 450.0;
+    
+    const goalPLN = GOAL_USD * ratePLN;
+    const goalKZT = GOAL_USD * rateKZT;
+    
+    const savingsUSD = savings / ratePLN;
+    const savingsKZT = savingsUSD * rateKZT;
+    const savingsPLN = savings;
+    
     const progressPercent = Math.min((savingsUSD / GOAL_USD) * 100, 100);
 
     const netMonthlySavings = totalIncome - totalExpenses;
@@ -78,11 +86,27 @@ export default function GoalTracker({ savings, exchangeRate, totalIncome, totalE
                 <div>
                     <div className="goal-title">🎯 Our Big Goal</div>
                     <div className="goal-amount">$100,000 USD</div>
+                    <div className="goal-amount-sub" style={{
+                        fontSize: '1.05rem',
+                        color: 'var(--text-muted)',
+                        marginTop: '0.4rem',
+                        fontWeight: 500,
+                        display: 'flex',
+                        gap: '0.75rem',
+                        alignItems: 'center'
+                    }}>
+                        <span>≈ {Math.floor(goalPLN).toLocaleString()} PLN</span>
+                        <span style={{ color: 'rgba(255, 255, 255, 0.15)' }}>|</span>
+                        <span>≈ {Math.floor(goalKZT).toLocaleString()} KZT</span>
+                    </div>
                 </div>
                 <div style={{ textAlign: 'right' }}>
-                    <div style={{ color: 'var(--text-muted)', fontSize: '0.9rem' }}>Current Rate</div>
-                    <div style={{ color: 'var(--accent-gold)', fontSize: '1.2rem', fontWeight: 600 }}>
-                        1 USD = {exchangeRate.toFixed(2)} PLN
+                    <div style={{ color: 'var(--text-muted)', fontSize: '0.9rem', marginBottom: '0.2rem' }}>Current Rates</div>
+                    <div style={{ color: 'var(--accent-gold)', fontSize: '0.95rem', fontWeight: 600 }}>
+                        1 USD = {ratePLN.toFixed(2)} PLN
+                    </div>
+                    <div style={{ color: 'var(--accent-gold)', fontSize: '0.95rem', fontWeight: 600 }}>
+                        1 USD = {rateKZT.toFixed(2)} KZT
                     </div>
                 </div>
             </div>
@@ -107,6 +131,46 @@ export default function GoalTracker({ savings, exchangeRate, totalIncome, totalE
                     <span style={{ color: 'var(--accent-green)', fontWeight: 600 }}>
                         {progressPercent.toFixed(1)}% complete
                     </span>
+                </div>
+                
+                <div className="goal-currency-details" style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                    gap: '1rem',
+                    marginTop: '1.25rem',
+                    paddingTop: '1.25rem',
+                    borderTop: '1px solid rgba(255, 255, 255, 0.06)'
+                }}>
+                    <div style={{
+                        background: 'rgba(255, 255, 255, 0.02)',
+                        border: '1px solid rgba(255, 255, 255, 0.04)',
+                        borderRadius: '12px',
+                        padding: '0.75rem 1rem',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '0.25rem'
+                    }}>
+                        <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Polish Zloty (PLN)</span>
+                        <div style={{ fontSize: '1.1rem', fontWeight: 600 }}>
+                            <span style={{ color: 'var(--text-main)' }}>{Math.floor(savingsPLN).toLocaleString()} PLN</span>
+                            <span style={{ color: 'var(--text-muted)', fontWeight: 400, fontSize: '0.9rem' }}> / {Math.floor(goalPLN).toLocaleString()} PLN</span>
+                        </div>
+                    </div>
+                    <div style={{
+                        background: 'rgba(255, 255, 255, 0.02)',
+                        border: '1px solid rgba(255, 255, 255, 0.04)',
+                        borderRadius: '12px',
+                        padding: '0.75rem 1rem',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '0.25rem'
+                    }}>
+                        <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Kazakhstani Tenge (KZT)</span>
+                        <div style={{ fontSize: '1.1rem', fontWeight: 600 }}>
+                            <span style={{ color: 'var(--text-main)' }}>{Math.floor(savingsKZT).toLocaleString()} KZT</span>
+                            <span style={{ color: 'var(--text-muted)', fontWeight: 400, fontSize: '0.9rem' }}> / {Math.floor(goalKZT).toLocaleString()} KZT</span>
+                        </div>
+                    </div>
                 </div>
             </div>
 

@@ -32,12 +32,13 @@ import {
     updateExpense,
     deleteExpense
 } from './db';
-import { getExchangeRate } from './currencyService';
+import { getExchangeRate, getExchangeRates } from './currencyService';
 
 function App() {
     const [activeTab, setActiveTab] = useState('dashboard');
     const [data, setData] = useState(null);
     const [exchangeRate, setExchangeRate] = useState(3.7);
+    const [exchangeRates, setExchangeRates] = useState({ PLN: 3.7, KZT: 450.0 });
     const [loading, setLoading] = useState(true);
     const [syncStatus, setSyncStatus] = useState(null); // 'synced', 'local', 'syncing'
 
@@ -62,8 +63,14 @@ function App() {
                 }
             }
 
-            const rate = await getExchangeRate();
-            setExchangeRate(rate);
+            const rates = await getExchangeRates();
+            if (rates) {
+                setExchangeRates(rates);
+                setExchangeRate(rates.PLN);
+            } else {
+                const rate = await getExchangeRate();
+                setExchangeRate(rate);
+            }
             setLoading(false);
         };
         init();
@@ -274,6 +281,7 @@ function App() {
                 <GoalTracker
                     savings={data.savings}
                     exchangeRate={exchangeRate}
+                    exchangeRates={exchangeRates}
                     totalIncome={totalIncome}
                     totalExpenses={totalExpenses}
                     debts={data.debts}
