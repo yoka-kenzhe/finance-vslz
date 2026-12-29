@@ -1,337 +1,318 @@
-// Database layer with Google Sheets sync + localStorage fallback
-// Configure GOOGLE_SCRIPT_URL to enable cloud sync
+// Local-first IndexedDB store + multi-tab Google Sheets v3 cloud sync (with legacy v2 fallback).
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { openDB } from 'idb';
+import { migrateToV3, seedDataV3 } from './lib/schema';
 
-// ============================================
-// CONFIGURATION - Set your Google Apps Script URL here
-// ============================================
-const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbxyaws3mkMoeKBa9U3opQ29RXfhOjNY7bSgdcoU_79CX6Ylo609WN_FDjhivqvKlD7xWA/exec'; // Replace with your deployed Apps Script URL
-// Example: const GOOGLE_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycb.../exec';
+// Default Google Apps Script URL (can be overridden in Settings)
+export const DEFAULT_GOOGLE_SCRIPT_URL =
+    'https://script.google.com/macros/s/AKfycbxyaws3mkMoeKBa9U3opQ29RXfhOjNY7bSgdcoU_79CX6Ylo609WN_FDjhivqvKlD7xWA/exec';
 
-const STORAGE_KEY = 'finance_app_data';
+const IDB_NAME = 'family_finance_hub';
+const IDB_STORE = 'documents';
+const IDB_KEY = 'main_v3';
+const LEGACY_LS_KEY = 'finance_app_data';
+const SCRIPT_URL_KEY = 'finance_hub_script_url';
+const SAVE_DEBOUNCE_MS = 1000;
 
-const DEFAULT_DATA = {
-    savings: 92000,
-    incomes: [
-        { id: 1, name: 'Yernar', amount: 29800, date: '2026-01-01' },
-        { id: 2, name: 'Ayazhan', amount: 18300, date: '2026-01-01' }
-    ],
-    expenses: [
-        { id: 1, name: 'Rent', amount: 4600 },
-        { id: 2, name: 'Food', amount: 2500 },
-        { id: 3, name: 'Ayazhan Personal', amount: 3000 },
-        { id: 4, name: 'Yernar Personal', amount: 2000 },
-        { id: 5, name: 'Error Budget', amount: 3160 }
-    ],
-    investments: [
-        { id: 'emergency', name: 'Emergency Fund', amount: 30000, icon: '🏦' },
-        { id: 'stocks', name: 'Stock Portfolio', amount: 20000, icon: '📈' },
-        { id: 'crypto', name: 'Crypto', amount: 5000, icon: '₿' },
-        { id: 'realestate', name: 'Real Estate', amount: 0, icon: '🏠' }
-    ],
-    debts: [],
-    history: [],
-    salaryAddedToSavings: { month: null, year: null, added: false }
-};
-
-// ============================================
-// LOAD DATA - Tries Google Sheets first, falls back to localStorage
-// ============================================
-export async function loadDataAsync() {
-    // Try Google Sheets if configured
-    if (GOOGLE_SCRIPT_URL) {
-        try {
-            const response = await fetch(`${GOOGLE_SCRIPT_URL}?action=load`);
-            if (response.ok) {
-                const data = await response.json();
-                // Cache locally
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-                console.log('✅ Loaded from Google Sheets');
-                return data;
-            }
-        } catch (e) {
-            console.warn('⚠️ Google Sheets unavailable, using local cache:', e.message);
-        }
+let dbPromise = null;
+function getDB() {
+    if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+    if (!dbPromise) {
+        dbPromise = openDB(IDB_NAME, 1, {
+            upgrade(db) {
+                if (!db.objectStoreNames.contains(IDB_STORE)) {
+                    db.createObjectStore(IDB_STORE);
+                }
+            },
+        }).catch((err) => {
+            console.warn('IndexedDB unavailable, falling back to localStorage:', err);
+            return null;
+        });
     }
-
-    // Fallback to localStorage
-    return loadData();
+    return dbPromise;
 }
 
-// Synchronous load from localStorage only
-export function loadData() {
+async function readLocalDoc() {
     try {
-        const stored = localStorage.getItem(STORAGE_KEY);
-        if (stored) {
-            return JSON.parse(stored);
+        const db = await getDB();
+        if (db) {
+            const doc = await db.get(IDB_STORE, IDB_KEY);
+            if (doc) return migrateToV3(doc);
         }
     } catch (e) {
-        console.error('Failed to load data:', e);
+        console.warn('IDB read failed:', e);
     }
-    // First time - seed localStorage with defaults ONLY (don't sync to Google Sheets!)
-    // This prevents new browsers from overwriting cloud data before loadDataAsync runs
     try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(DEFAULT_DATA));
-    } catch (e) {
-        console.error('Failed to seed localStorage:', e);
-    }
-    return DEFAULT_DATA;
-}
-
-// ============================================
-// SAVE DATA - Saves to localStorage + Google Sheets (async)
-// ============================================
-export function saveData(data) {
-    // Always save to localStorage first (instant)
-    try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-    } catch (e) {
-        console.error('Failed to save locally:', e);
-        return false;
-    }
-
-    // Sync to Google Sheets in background (if configured)
-    if (GOOGLE_SCRIPT_URL) {
-        syncToGoogleSheets(data);
-    }
-
-    return true;
-}
-
-// Background sync to Google Sheets
-async function syncToGoogleSheets(data) {
-    try {
-        const response = await fetch(`${GOOGLE_SCRIPT_URL}?action=save&data=${encodeURIComponent(JSON.stringify(data))}`);
-        if (response.ok) {
-            console.log('✅ Synced to Google Sheets');
-        } else {
-            console.warn('⚠️ Google Sheets sync failed');
+        const legacy = localStorage.getItem(LEGACY_LS_KEY);
+        if (legacy) {
+            const migrated = migrateToV3(JSON.parse(legacy));
+            await writeLocalDoc(migrated);
+            return migrated;
         }
     } catch (e) {
-        console.warn('⚠️ Could not sync to Google Sheets:', e.message);
+        console.warn('localStorage read failed:', e);
+    }
+    return null;
+}
+
+async function writeLocalDoc(doc) {
+    try {
+        const db = await getDB();
+        if (db) {
+            await db.put(IDB_STORE, doc, IDB_KEY);
+            return;
+        }
+    } catch (e) {
+        console.warn('IDB write failed:', e);
+    }
+    try {
+        localStorage.setItem(LEGACY_LS_KEY, JSON.stringify(doc));
+    } catch (e) {
+        console.warn('localStorage write failed:', e);
     }
 }
 
-// ============================================
-// INCOME OPERATIONS
-// ============================================
-export function addIncome(data, income) {
-    const newIncome = {
-        id: Date.now(),
-        name: income.name,
-        amount: parseFloat(income.amount),
-        date: income.date || new Date().toISOString().split('T')[0]
-    };
-    const newData = {
-        ...data,
-        incomes: [...data.incomes, newIncome]
-    };
-    saveData(newData);
-    return newData;
+export function getConfiguredScriptUrl(doc) {
+    const custom = doc?.settings?.googleScriptUrl?.trim() || localStorage.getItem(SCRIPT_URL_KEY)?.trim();
+    if (custom === 'disabled') return null;
+    return custom || DEFAULT_GOOGLE_SCRIPT_URL;
 }
 
-export function deleteIncome(data, incomeId) {
-    const newData = {
-        ...data,
-        incomes: data.incomes.filter(i => i.id !== incomeId)
-    };
-    saveData(newData);
-    return newData;
-}
+/**
+ * Loads from Apps Script v3 (multi-tab: Meta, Transactions, Balances, Planned).
+ * Automatically falls back to legacy v2 `action=load` if Apps Script hasn't been upgraded yet.
+ */
+async function loadCloud(scriptUrl) {
+    if (!scriptUrl) return { doc: null, mode: 'local' };
 
-// ============================================
-// SAVINGS OPERATIONS
-// ============================================
-export function addToSavings(data, amount) {
-    const newData = {
-        ...data,
-        savings: data.savings + parseFloat(amount),
-        history: [
-            ...data.history,
-            {
-                id: Date.now(),
-                type: 'savings_add',
-                amount: parseFloat(amount),
-                date: new Date().toISOString()
+    // Try v3 multi-tab endpoint first
+    try {
+        const resV3 = await fetch(`${scriptUrl}?action=load_v3`);
+        if (resV3.ok) {
+            const json = await resV3.json();
+            if (json && !json.error && json.version === 3) {
+                return { doc: migrateToV3(json), mode: 'v3' };
             }
-        ]
-    };
-    saveData(newData);
-    return newData;
+        }
+    } catch {
+        // fall through to v2
+    }
+
+    // Legacy v2 single-cell fallback
+    const res = await fetch(`${scriptUrl}?action=load`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const json = await res.json();
+    if (json?.error) throw new Error(json.error);
+    return { doc: migrateToV3(json), mode: 'v2_legacy' };
 }
 
-export function withdrawFromSavings(data, amount) {
-    const withdrawAmount = Math.min(parseFloat(amount), data.savings);
-    const newData = {
-        ...data,
-        savings: data.savings - withdrawAmount,
-        history: [
-            ...data.history,
-            {
-                id: Date.now(),
-                type: 'savings_withdraw',
-                amount: withdrawAmount,
-                date: new Date().toISOString()
-            }
-        ]
-    };
-    saveData(newData);
-    return newData;
-}
+/**
+ * Saves to Apps Script v3 (multi-tab). If the deployed script is still v1/v2,
+ * gracefully degrades by saving compact metadata + balances + planned to A1
+ * while keeping unlimited transactions safely in IndexedDB.
+ */
+async function saveCloud(scriptUrl, doc) {
+    if (!scriptUrl) return 'local';
 
-// ============================================
-// DEBT OPERATIONS
-// ============================================
-export function addDebt(data, debt) {
-    const newDebt = {
-        id: Date.now(),
-        name: debt.name,
-        amount: parseFloat(debt.amount) || 0,
-        dueDate: debt.dueDate
-    };
-    const newData = {
-        ...data,
-        debts: [...data.debts, newDebt]
-    };
-    saveData(newData);
-    return newData;
-}
-
-export function deleteDebt(data, debtId) {
-    const newData = {
-        ...data,
-        debts: data.debts.filter(d => d.id !== debtId)
-    };
-    saveData(newData);
-    return newData;
-}
-
-// ============================================
-// EXPENSE TRACKING
-// ============================================
-export function addExpense(data, expense) {
-    const newExpense = {
-        id: Date.now(),
-        name: expense.name,
-        amount: parseFloat(expense.amount),
-        paid: false
-    };
-    const newData = {
-        ...data,
-        expenses: [...data.expenses, newExpense]
-    };
-    saveData(newData);
-    return newData;
-}
-
-export function updateExpense(data, expenseId, updates) {
-    const newData = {
-        ...data,
-        expenses: data.expenses.map(e =>
-            e.id === expenseId ? { ...e, ...updates, amount: updates.amount !== undefined ? parseFloat(updates.amount) : e.amount } : e
-        )
-    };
-    saveData(newData);
-    return newData;
-}
-
-export function deleteExpense(data, expenseId) {
-    const newData = {
-        ...data,
-        expenses: data.expenses.filter(e => e.id !== expenseId)
-    };
-    saveData(newData);
-    return newData;
-}
-
-export function toggleExpensePaid(data, expenseId) {
-    const newData = {
-        ...data,
-        expenses: data.expenses.map(e =>
-            e.id === expenseId ? { ...e, paid: !e.paid } : e
-        )
-    };
-    saveData(newData);
-    return newData;
-}
-
-// ============================================
-// INVESTMENT MANAGEMENT
-// ============================================
-export function updateInvestment(data, investmentId, newAmount) {
-    // Ensure investments array exists
-    const investments = data.investments || [
-        { id: 'emergency', name: 'Emergency Fund', amount: 30000, icon: '🏦' },
-        { id: 'stocks', name: 'Stock Portfolio', amount: 20000, icon: '📈' },
-        { id: 'crypto', name: 'Crypto', amount: 5000, icon: '₿' },
-        { id: 'realestate', name: 'Real Estate', amount: 0, icon: '🏠' }
-    ];
-
-    const newData = {
-        ...data,
-        investments: investments.map(inv =>
-            inv.id === investmentId ? { ...inv, amount: newAmount } : inv
-        )
-    };
-    saveData(newData);
-    return newData;
-}
-
-export function getTotalInvestments(data) {
-    if (!data.investments) return 55000; // Default fallback
-    return data.investments.reduce((sum, inv) => sum + inv.amount, 0);
-}
-
-// ============================================
-// CALCULATIONS
-// ============================================
-export function getTotalIncome(data) {
-    return data.incomes.reduce((sum, i) => sum + i.amount, 0);
-}
-
-export function getIncomesForMonth(data, year, month) {
-    return data.incomes.filter(i => {
-        const d = new Date(i.date);
-        return d.getFullYear() === year && d.getMonth() === month;
+    const bodyV3 = new URLSearchParams({
+        action: 'save_v3',
+        data: JSON.stringify(doc),
     });
+    const resV3 = await fetch(scriptUrl, { method: 'POST', body: bodyV3 });
+    if (resV3.ok) {
+        const json = await resV3.json().catch(() => ({}));
+        if (json?.success && json?.version === 3) return 'v3';
+    }
+
+    // Graceful legacy fallback: trim transactions if total exceeds Google Sheets' 48k cell safety limit
+    let payload = JSON.stringify(doc);
+    if (payload.length > 46000) {
+        const compactDoc = {
+            ...doc,
+            transactions: doc.transactions.slice(0, 60),
+            _transactionsTruncatedInLegacySheet: true,
+        };
+        payload = JSON.stringify(compactDoc);
+    }
+    const bodyLegacy = new URLSearchParams({ action: 'save', data: payload });
+    const resLegacy = await fetch(scriptUrl, { method: 'POST', body: bodyLegacy });
+    if (!resLegacy.ok) throw new Error(`HTTP ${resLegacy.status}`);
+    const jsonLegacy = await resLegacy.json().catch(() => ({}));
+    if (jsonLegacy?.error) throw new Error(jsonLegacy.error);
+    return 'v2_legacy';
 }
 
-export function getTotalIncomeForMonth(data, year, month) {
-    return getIncomesForMonth(data, year, month).reduce((sum, i) => sum + i.amount, 0);
+/** Optional 1-click IBKR Flex Web Service pull via Apps Script v3 proxy. */
+export async function fetchIbkrFlexViaProxy(scriptUrl, token, queryId) {
+    if (!scriptUrl) throw new Error('Google Apps Script URL is required as CORS proxy for live IBKR sync.');
+    const body = new URLSearchParams({ action: 'sync_ibkr', token, queryId });
+    const res = await fetch(scriptUrl, { method: 'POST', body });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const json = await res.json();
+    if (json?.error) throw new Error(json.error);
+    return json; // { xml: string }
 }
 
-export function getTotalExpenses(data) {
-    return data.expenses.reduce((sum, e) => sum + e.amount, 0);
-}
+/**
+ * Main React hook managing local-first IndexedDB state, cloud sync status, and undo toasts.
+ */
+export function useStore() {
+    const [data, setData] = useState(null);
+    const [sync, setSync] = useState('syncing'); // syncing | synced | saving | offline | local
+    const [cloudMode, setCloudMode] = useState('unknown'); // v3 | v2_legacy | local | unknown
+    const [toast, setToast] = useState(null);
 
-export function getNetSavings(data) {
-    return getTotalIncome(data) - getTotalExpenses(data);
-}
+    const cloudReady = useRef(false);
+    const saveTimer = useRef(null);
+    const undoRef = useRef(null);
+    const dataRef = useRef(null);
+    dataRef.current = data;
 
-// ============================================
-// SALARY TRACKING
-// ============================================
-export function setSalaryAddedToSavings(data, added) {
-    const now = new Date();
-    const newData = {
-        ...data,
-        salaryAddedToSavings: {
-            month: now.getMonth(),
-            year: now.getFullYear(),
-            added: added
+    useEffect(() => {
+        let cancelled = false;
+
+        async function bootstrap() {
+            const localDoc = await readLocalDoc();
+            if (!cancelled && localDoc) {
+                setData(localDoc);
+                dataRef.current = localDoc;
+            }
+
+            const scriptUrl = getConfiguredScriptUrl(localDoc);
+            if (!scriptUrl) {
+                if (!cancelled) {
+                    const finalDoc = localDoc || seedDataV3();
+                    setData(finalDoc);
+                    await writeLocalDoc(finalDoc);
+                    setSync('local');
+                    setCloudMode('local');
+                    cloudReady.current = true;
+                }
+                return;
+            }
+
+            try {
+                const { doc: cloudDoc, mode } = await loadCloud(scriptUrl);
+                if (cancelled) return;
+                setCloudMode(mode);
+
+                // Merge strategy: if local IndexedDB is newer (e.g. has local transactions while cloud is v2_legacy),
+                // keep the richer local transactions while respecting newer cloud timestamp when cloud is v3.
+                let chosen = cloudDoc;
+                if (localDoc) {
+                    const localNewer = (localDoc.updatedAt || '') > (cloudDoc?.updatedAt || '');
+                    const localHasMoreTx = (localDoc.transactions?.length || 0) > (cloudDoc?.transactions?.length || 0);
+                    if (mode === 'v2_legacy' && (localNewer || localHasMoreTx)) {
+                        chosen = localDoc;
+                    } else if (localNewer && mode === 'v3') {
+                        chosen = localDoc;
+                    }
+                }
+                if (!chosen) chosen = seedDataV3();
+
+                setData(chosen);
+                dataRef.current = chosen;
+                await writeLocalDoc(chosen);
+                setSync('synced');
+            } catch (e) {
+                console.warn('Cloud load failed, using local IndexedDB:', e.message);
+                if (cancelled) return;
+                const fallback = localDoc || seedDataV3();
+                setData(fallback);
+                dataRef.current = fallback;
+                await writeLocalDoc(fallback);
+                setSync('offline');
+            } finally {
+                cloudReady.current = true;
+            }
         }
-    };
-    saveData(newData);
-    return newData;
-}
 
-export function isSalaryAddedThisMonth(data) {
-    if (!data.salaryAddedToSavings) return false;
-    return data.salaryAddedToSavings.added || false;
-}
+        bootstrap();
+        return () => {
+            cancelled = true;
+        };
+    }, []);
 
-// ============================================
-// UTILITY - Check if Google Sheets is configured
-// ============================================
-export function isGoogleSheetsEnabled() {
-    return GOOGLE_SCRIPT_URL !== null;
+    const persist = useCallback((next) => {
+        writeLocalDoc(next);
+        const scriptUrl = getConfiguredScriptUrl(next);
+        if (!scriptUrl) {
+            setSync('local');
+            return;
+        }
+        if (!cloudReady.current) return;
+        clearTimeout(saveTimer.current);
+        setSync('saving');
+        saveTimer.current = setTimeout(() => {
+            saveCloud(scriptUrl, next)
+                .then((mode) => {
+                    setCloudMode(mode);
+                    setSync('synced');
+                })
+                .catch((e) => {
+                    console.warn('Cloud save failed:', e.message);
+                    setSync('offline');
+                });
+        }, SAVE_DEBOUNCE_MS);
+    }, []);
+
+    const update = useCallback(
+        (mutator, message) => {
+            const prev = dataRef.current;
+            if (!prev) return;
+            const next = structuredClone(prev);
+            mutator(next);
+            next.updatedAt = new Date().toISOString();
+            dataRef.current = next;
+            setData(next);
+            persist(next);
+            if (message) {
+                undoRef.current = prev;
+                setToast({ id: Date.now(), message });
+            }
+        },
+        [persist]
+    );
+
+    const replaceAll = useCallback(
+        (importedDoc, message = 'Backup restored') => {
+            const prev = dataRef.current;
+            const next = migrateToV3(importedDoc);
+            next.updatedAt = new Date().toISOString();
+            dataRef.current = next;
+            setData(next);
+            persist(next);
+            undoRef.current = prev;
+            setToast({ id: Date.now(), message });
+        },
+        [persist]
+    );
+
+    const undo = useCallback(() => {
+        const prev = undoRef.current;
+        if (!prev) return;
+        undoRef.current = null;
+        dataRef.current = prev;
+        setData(prev);
+        persist(prev);
+        setToast({ id: Date.now(), message: 'Undone', noUndo: true });
+    }, [persist]);
+
+    const forceCloudSync = useCallback(async () => {
+        const cur = dataRef.current;
+        const scriptUrl = getConfiguredScriptUrl(cur);
+        if (!cur || !scriptUrl) return;
+        setSync('saving');
+        try {
+            const mode = await saveCloud(scriptUrl, cur);
+            setCloudMode(mode);
+            setSync('synced');
+            setToast({ id: Date.now(), message: mode === 'v3' ? 'Synced to Sheets (v3 multi-tab)' : 'Synced to Sheets (legacy mode)', noUndo: true });
+        } catch (e) {
+            setSync('offline');
+            setToast({ id: Date.now(), message: `Sync failed: ${e.message}`, noUndo: true });
+        }
+    }, []);
+
+    return { data, sync, cloudMode, update, replaceAll, forceCloudSync, toast, setToast, undo };
 }

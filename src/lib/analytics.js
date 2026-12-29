@@ -1,0 +1,434 @@
+// Pure financial analytics, pace calculations, recurring detection, and 12-month forecast engine.
+import { FALLBACK_RATES, toPLN, toUSD, fromUSD } from '../currencyService';
+import { ACCOUNT_TYPES, monthKey } from './schema';
+
+export function latestEntry(data, accountId) {
+    let best = null;
+    for (const b of data.balances || []) {
+        if (b.accountId === accountId && (!best || b.at >= best.at)) best = b;
+    }
+    return best;
+}
+
+export function accountsWithBalances(data, rates = FALLBACK_RATES, now = new Date()) {
+    const nowMs = now.getTime();
+    return (data.accounts || [])
+        .filter((a) => !a.archived)
+        .map((a) => {
+            const entry = latestEntry(data, a.id);
+            const amount = entry ? Number(entry.amount) || 0 : 0;
+            const usd = toUSD(amount, a.currency, rates);
+            const pln = toPLN(amount, a.currency, rates);
+            const updatedAt = entry ? entry.at : null;
+            const daysSinceImport = a.lastImportedAt
+                ? Math.floor((nowMs - new Date(a.lastImportedAt).getTime()) / 86_400_000)
+                : null;
+            const daysSinceUpdate = updatedAt
+                ? Math.floor((nowMs - new Date(updatedAt).getTime()) / 86_400_000)
+                : null;
+            return {
+                ...a,
+                amount,
+                usd,
+                pln,
+                updatedAt,
+                daysSinceImport,
+                daysSinceUpdate,
+                goal: ACCOUNT_TYPES[a.type]?.goal ?? true,
+                liquid: ACCOUNT_TYPES[a.type]?.liquid ?? true,
+            };
+        });
+}
+
+export function daysInMonth(key) {
+    const [y, m] = key.split('-').map(Number);
+    return new Date(y, m, 0).getDate();
+}
+
+export function shiftMonth(key, delta) {
+    const [y, m] = key.split('-').map(Number);
+    const d = new Date(y, m - 1 + delta, 1);
+    return monthKey(d);
+}
+
+/**
+ * Full monthly summary used across Today, Accounts, and Insights.
+ */
+export function summarizeMonth(data, rates = FALLBACK_RATES, targetMonth = monthKey(), now = new Date()) {
+    const accounts = accountsWithBalances(data, rates, now);
+    const totalNetWorthPLN = accounts.reduce((s, a) => s + a.pln, 0);
+    const liquidNetWorthPLN = accounts.filter((a) => a.liquid).reduce((s, a) => s + a.pln, 0);
+    const totalNetWorthUSD = accounts.reduce((s, a) => s + a.usd, 0);
+    const liquidNetWorthUSD = accounts.filter((a) => a.liquid).reduce((s, a) => s + a.usd, 0);
+
+    const goalUSD = data.goal?.amountUSD || 120000;
+    const goalPLN = fromUSD(goalUSD, 'PLN', rates);
+    const goalPct = goalPLN > 0 ? Math.min(totalNetWorthPLN / goalPLN, 1) : 0;
+
+    // Transactions in targetMonth
+    const monthTx = (data.transactions || []).filter((t) => (t.date || '').slice(0, 7) === targetMonth);
+    const incomePLN = monthTx
+        .filter((t) => t.type === 'income')
+        .reduce((s, t) => s + Math.abs(Number(t.amountPLN) || 0), 0);
+    const expensePLN = monthTx
+        .filter((t) => t.type === 'expense')
+        .reduce((s, t) => s + Math.abs(Number(t.amountPLN) || 0), 0);
+    const transferPLN = monthTx
+        .filter((t) => t.type === 'transfer')
+        .reduce((s, t) => s + Math.abs(Number(t.amountPLN) || 0), 0);
+
+    const netSavedPLN = incomePLN - expensePLN;
+    const savingsRate = incomePLN > 0 ? Math.round((netSavedPLN / incomePLN) * 100) : 0;
+
+    // Pace math
+    const totalDays = daysInMonth(targetMonth);
+    const currentKey = monthKey(now);
+    const dayOfMonth =
+        targetMonth === currentKey
+            ? Math.min(now.getDate(), totalDays)
+            : targetMonth < currentKey
+            ? totalDays
+            : 1;
+    const remainingDays = Math.max(totalDays - dayOfMonth + 1, 1);
+    const idealPaceRatio = dayOfMonth / totalDays;
+
+    // Budget envelopes
+    const budgetedCats = (data.categories || []).filter(
+        (c) => c.kind === 'expense' && Number(c.monthlyBudgetPLN) > 0
+    );
+    const envelopes = budgetedCats.map((c) => {
+        const spentPLN = monthTx
+            .filter((t) => t.type === 'expense' && t.categoryId === c.id)
+            .reduce((s, t) => s + Math.abs(Number(t.amountPLN) || 0), 0);
+        const limitPLN = Number(c.monthlyBudgetPLN) || 0;
+        const leftPLN = limitPLN - spentPLN;
+        const pct = limitPLN > 0 ? Math.min((spentPLN / limitPLN) * 100, 100) : 0;
+        return {
+            ...c,
+            limitPLN,
+            spentPLN,
+            leftPLN,
+            overPLN: Math.max(-leftPLN, 0),
+            pct,
+        };
+    });
+
+    // Variable envelopes (exclude fixed housing for daily safe-to-spend!)
+    const variableEnvelopes = envelopes.filter((e) => e.id !== 'housing');
+    const varLimitPLN = variableEnvelopes.reduce((s, e) => s + e.limitPLN, 0);
+    const varSpentPLN = variableEnvelopes.reduce((s, e) => s + e.spentPLN, 0);
+    const varLeftPLN = Math.max(varLimitPLN - varSpentPLN, 0);
+    const safeDailyPLN = varLeftPLN / remainingDays;
+    const idealVarSpentPLN = varLimitPLN * idealPaceRatio;
+    const paceDeltaPLN = idealVarSpentPLN - varSpentPLN; // positive = under budget (good!)
+
+    // Daily cumulative variable spend curve for Sparkline
+    const varCatIds = new Set(variableEnvelopes.map((e) => e.id));
+    const dailySpend = new Array(totalDays + 1).fill(0);
+    for (const t of monthTx) {
+        if (t.type !== 'expense' || !varCatIds.has(t.categoryId)) continue;
+        const d = Number((t.date || '').slice(8, 10));
+        if (d >= 1 && d <= totalDays) {
+            dailySpend[d] += Math.abs(Number(t.amountPLN) || 0);
+        }
+    }
+    const paceCurve = [];
+    let cum = 0;
+    for (let d = 1; d <= dayOfMonth; d++) {
+        cum += dailySpend[d];
+        paceCurve.push({
+            day: d,
+            actualPLN: Math.round(cum),
+            idealPLN: Math.round((varLimitPLN * d) / totalDays),
+        });
+    }
+
+    // Currency exposure across all active accounts
+    const curTotals = { PLN: 0, USD: 0, KZT: 0, EUR: 0 };
+    for (const a of accounts) {
+        curTotals[a.currency] = (curTotals[a.currency] || 0) + Math.max(a.pln, 0);
+    }
+    const totalPos = Object.values(curTotals).reduce((s, v) => s + v, 0) || 1;
+    const currencyExposure = Object.entries(curTotals)
+        .filter(([, pln]) => pln > 0)
+        .map(([currency, pln]) => ({
+            currency,
+            pln,
+            pct: Math.round((pln / totalPos) * 100),
+        }))
+        .sort((a, b) => b.pln - a.pln);
+
+    const inboxCount = (data.transactions || []).filter((t) => t.needsReview).length;
+
+    return {
+        targetMonth,
+        accounts,
+        totalNetWorthPLN,
+        liquidNetWorthPLN,
+        totalNetWorthUSD,
+        liquidNetWorthUSD,
+        goalUSD,
+        goalPLN,
+        goalPct,
+        incomePLN,
+        expensePLN,
+        transferPLN,
+        netSavedPLN,
+        savingsRate,
+        dayOfMonth,
+        totalDays,
+        remainingDays,
+        idealPaceRatio,
+        envelopes,
+        varLimitPLN,
+        varSpentPLN,
+        varLeftPLN,
+        safeDailyPLN,
+        paceDeltaPLN,
+        paceCurve,
+        currencyExposure,
+        inboxCount,
+    };
+}
+
+/** 6-month (or N-month) Income vs. Expense cashflow series (excluding transfers). */
+export function monthlyCashflowSeries(data, monthsCount = 6, endMonth = monthKey()) {
+    const keys = [];
+    for (let i = monthsCount - 1; i >= 0; i--) {
+        keys.push(shiftMonth(endMonth, -i));
+    }
+    const map = new Map(keys.map((k) => [k, { month: k, incomePLN: 0, expensePLN: 0 }]));
+    for (const t of data.transactions || []) {
+        const k = (t.date || '').slice(0, 7);
+        const bucket = map.get(k);
+        if (!bucket) continue;
+        if (t.type === 'income') bucket.incomePLN += Math.abs(Number(t.amountPLN) || 0);
+        else if (t.type === 'expense') bucket.expensePLN += Math.abs(Number(t.amountPLN) || 0);
+    }
+    return [...map.values()].map((b) => {
+        const netPLN = b.incomePLN - b.expensePLN;
+        const savingsRate = b.incomePLN > 0 ? Math.round((netPLN / b.incomePLN) * 100) : 0;
+        const [y, m] = b.month.split('-').map(Number);
+        const label = new Date(y, m - 1, 1).toLocaleDateString('en-US', { month: 'short' });
+        return { ...b, label, netPLN, savingsRate };
+    });
+}
+
+/** Expense breakdown by category for a given month. */
+export function categoryBreakdown(data, targetMonth = monthKey()) {
+    const catMap = new Map((data.categories || []).map((c) => [c.id, c]));
+    const totals = new Map();
+    for (const t of data.transactions || []) {
+        if (t.type !== 'expense' || (t.date || '').slice(0, 7) !== targetMonth) continue;
+        const prev = totals.get(t.categoryId) || { amountPLN: 0, count: 0 };
+        prev.amountPLN += Math.abs(Number(t.amountPLN) || 0);
+        prev.count += 1;
+        totals.set(t.categoryId, prev);
+    }
+    const total = [...totals.values()].reduce((s, v) => s + v.amountPLN, 0) || 1;
+    return [...totals.entries()]
+        .map(([categoryId, stats]) => {
+            const cat = catMap.get(categoryId) || { id: categoryId, label: categoryId, emoji: '💸', color: '#94a3b8' };
+            return {
+                categoryId,
+                label: cat.label,
+                emoji: cat.emoji,
+                color: cat.color || '#94a3b8',
+                amountPLN: Math.round(stats.amountPLN),
+                count: stats.count,
+                pct: Math.round((stats.amountPLN / total) * 100),
+            };
+        })
+        .sort((a, b) => b.amountPLN - a.amountPLN);
+}
+
+/** Poland vs Kazakhstan vs International spending + per-account spending for targetMonth. */
+export function regionBreakdown(data, targetMonth = monthKey()) {
+    const accMap = new Map((data.accounts || []).map((a) => [a.id, a]));
+    const byCountry = { PL: 0, KZ: 0, INTL: 0 };
+    const byAccount = new Map();
+
+    for (const t of data.transactions || []) {
+        if (t.type !== 'expense' || (t.date || '').slice(0, 7) !== targetMonth) continue;
+        const acc = accMap.get(t.accountId);
+        const country = acc?.country || (t.currency === 'PLN' ? 'PL' : t.currency === 'KZT' ? 'KZ' : 'INTL');
+        const amt = Math.abs(Number(t.amountPLN) || 0);
+        byCountry[country] = (byCountry[country] || 0) + amt;
+
+        const aKey = acc?.name || 'Other';
+        byAccount.set(aKey, (byAccount.get(aKey) || 0) + amt);
+    }
+
+    const total = byCountry.PL + byCountry.KZ + byCountry.INTL || 1;
+    return {
+        countries: [
+            { code: 'PL', label: '🇵🇱 Poland (PKO · Millennium · Pekao)', amountPLN: Math.round(byCountry.PL), pct: Math.round((byCountry.PL / total) * 100), color: '#3b82f6' },
+            { code: 'KZ', label: '🇰🇿 Kazakhstan (Kaspi · Freedom)', amountPLN: Math.round(byCountry.KZ), pct: Math.round((byCountry.KZ / total) * 100), color: '#ef4444' },
+            { code: 'INTL', label: '🌍 International / Other', amountPLN: Math.round(byCountry.INTL), pct: Math.round((byCountry.INTL / total) * 100), color: '#8b5cf6' },
+        ].filter((c) => c.amountPLN > 0 || c.code !== 'INTL'),
+        byAccount: [...byAccount.entries()]
+            .map(([name, amountPLN]) => ({ name, amountPLN: Math.round(amountPLN) }))
+            .sort((a, b) => b.amountPLN - a.amountPLN),
+    };
+}
+
+/** Spot recurring bills & subscriptions across history (or current housing/subscriptions). */
+export function detectRecurring(data) {
+    const accMap = new Map((data.accounts || []).map((a) => [a.id, a]));
+    const groups = new Map();
+
+    for (const t of data.transactions || []) {
+        if (t.type !== 'expense') continue;
+        const norm = (t.merchant || '').toLowerCase().replace(/[#\d]+/g, '').trim();
+        if (!norm) continue;
+        const m = (t.date || '').slice(0, 7);
+        if (!groups.has(norm)) {
+            groups.set(norm, {
+                merchant: t.merchant,
+                bank: accMap.get(t.accountId)?.name || 'Bank',
+                categoryId: t.categoryId,
+                months: new Set(),
+                amounts: [],
+                lastDate: t.date,
+            });
+        }
+        const g = groups.get(norm);
+        g.months.add(m);
+        g.amounts.push(Math.abs(Number(t.amountPLN) || 0));
+        if (t.date > g.lastDate) g.lastDate = t.date;
+    }
+
+    const detected = [];
+    for (const g of groups.values()) {
+        const isMultiMonth = g.months.size >= 2;
+        const isKnownFixed = g.categoryId === 'subscriptions' || g.categoryId === 'housing';
+        if (isMultiMonth || isKnownFixed) {
+            const avgPLN = g.amounts.reduce((s, v) => s + v, 0) / g.amounts.length;
+            detected.push({
+                merchant: g.merchant,
+                bank: g.bank,
+                categoryId: g.categoryId,
+                avgPLN: Math.round(avgPLN),
+                monthsSeen: g.months.size,
+                dayOfMonth: Number((g.lastDate || '2027-01-01').slice(8, 10)),
+            });
+        }
+    }
+
+    return detected.sort((a, b) => b.avgPLN - a.avgPLN).slice(0, 8);
+}
+
+/** Net Worth over time (in PLN) reconstructed from append-only balances. */
+export function netWorthSeries(data, rates = FALLBACK_RATES) {
+    const activeIds = new Set((data.accounts || []).filter((a) => !a.archived).map((a) => a.id));
+    const curMap = new Map((data.accounts || []).map((a) => [a.id, a.currency]));
+    const entries = (data.balances || [])
+        .filter((b) => activeIds.has(b.accountId))
+        .sort((a, b) => (a.at || '').localeCompare(b.at || ''));
+
+    const latest = new Map();
+    const byDay = new Map();
+    for (const e of entries) {
+        const cur = curMap.get(e.accountId) || 'PLN';
+        latest.set(e.accountId, toPLN(Number(e.amount) || 0, cur, rates));
+        const day = (e.at || '').slice(0, 10);
+        let total = 0;
+        latest.forEach((v) => {
+            total += v;
+        });
+        byDay.set(day, Math.round(total));
+    }
+    return [...byDay.entries()].map(([day, pln]) => ({
+        day,
+        t: new Date(day).getTime(),
+        pln,
+    }));
+}
+
+/**
+ * 12-Month Roadmap & What-If Simulator (defaults to 2027).
+ */
+export function buildYearForecast(
+    data,
+    rates = FALLBACK_RATES,
+    {
+        year = 2027,
+        spendAdjustPct = 0,
+        ibkrMonthlyPLN = null,
+        ibkrReturnPct = null,
+        extraShockPLN = 0,
+        extraShockMonth = 7,
+    } = {}
+) {
+    const accounts = accountsWithBalances(data, rates);
+    const startNetWorthPLN = accounts.reduce((s, a) => s + a.pln, 0);
+    const startInvestPLN = accounts
+        .filter((a) => a.type === 'investments' || a.institution === 'ibkr')
+        .reduce((s, a) => s + a.pln, 0);
+
+    const baseIncomePLN = Number(data.settings?.expectedIncomePLN) || 34500;
+    const budgetedLivingPLN = (data.categories || [])
+        .filter((c) => c.kind === 'expense' && Number(c.monthlyBudgetPLN) > 0)
+        .reduce((s, c) => s + Number(c.monthlyBudgetPLN), 0) || 15500;
+
+    const monthlySpendPLN = budgetedLivingPLN * (1 + spendAdjustPct / 100);
+    const monthlyIbkr = ibkrMonthlyPLN !== null ? ibkrMonthlyPLN : (Number(data.settings?.ibkrMonthlyTargetPLN) || 14000);
+    const annualRet = ibkrReturnPct !== null ? ibkrReturnPct : (Number(data.settings?.ibkrExpectedReturnPct) || 8);
+    const monthlyRet = annualRet / 100 / 12;
+
+    const openPlanned = (data.planned || []).filter((p) => !p.done);
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+    let runningNW = startNetWorthPLN;
+    let runningInvest = startInvestPLN;
+    const months = [];
+
+    for (let m = 1; m <= 12; m++) {
+        const key = `${year}-${String(m).padStart(2, '0')}`;
+        const events = openPlanned
+            .filter((p) => p.month === key)
+            .map((p) => ({
+                ...p,
+                amountPLN: p.amount ? Math.round(toPLN(Number(p.amount), p.currency || 'PLN', rates)) : 0,
+            }));
+        const plannedPLN = events.reduce((s, e) => s + e.amountPLN, 0);
+        const shockPLN = m === extraShockMonth ? extraShockPLN : 0;
+
+        const investGainPLN = runningInvest * monthlyRet;
+        const cashSurplusPLN = baseIncomePLN - monthlySpendPLN - plannedPLN - shockPLN;
+        // Contribution is capped by available cash surplus if negative, or adds to investment pool
+        runningInvest = Math.max(runningInvest + monthlyIbkr + investGainPLN, 0);
+        runningNW += cashSurplusPLN + investGainPLN;
+
+        months.push({
+            key,
+            index: m,
+            name: monthNames[m - 1],
+            incomePLN: Math.round(baseIncomePLN),
+            livingSpendPLN: Math.round(monthlySpendPLN),
+            plannedPLN: Math.round(plannedPLN),
+            shockPLN: Math.round(shockPLN),
+            events,
+            cashSurplusPLN: Math.round(cashSurplusPLN),
+            investGainPLN: Math.round(investGainPLN),
+            projectedNetWorthPLN: Math.round(runningNW),
+        });
+    }
+
+    const totalPlannedYearPLN = months.reduce((s, m) => s + m.plannedPLN, 0);
+    const totalCashSurplusPLN = months.reduce((s, m) => s + m.cashSurplusPLN, 0);
+    const endNetWorthPLN = months[11]?.projectedNetWorthPLN || startNetWorthPLN;
+
+    return {
+        year,
+        startNetWorthPLN: Math.round(startNetWorthPLN),
+        endNetWorthPLN,
+        netWorthGainPLN: Math.round(endNetWorthPLN - startNetWorthPLN),
+        totalPlannedYearPLN,
+        sinkingPerMonthPLN: Math.round(totalPlannedYearPLN / 12),
+        totalCashSurplusPLN,
+        baseIncomePLN,
+        monthlySpendPLN: Math.round(monthlySpendPLN),
+        months,
+    };
+}

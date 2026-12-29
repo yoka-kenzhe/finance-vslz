@@ -1,0 +1,461 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { X, Trash2 } from 'lucide-react';
+import { CURRENCIES, toPLN } from '../currencyService';
+import {
+    ACCOUNT_TYPES,
+    INSTITUTIONS,
+    OWNERS,
+    TYPE_ORDER,
+    inferCountry,
+    monthKey,
+    uid,
+} from '../lib/schema';
+import { latestEntry } from '../lib/analytics';
+
+const TITLES = {
+    account: ['New Account', 'Edit Account'],
+    category: ['New Budget Envelope', 'Edit Envelope'],
+    planned: ['New Planned Cost', 'Edit Planned Cost'],
+    transaction: ['New Transaction', 'Edit Transaction'],
+};
+
+const toNum = (s) => {
+    const n = parseFloat(String(s ?? '').replace(/\s/g, '').replace(',', '.'));
+    return Number.isFinite(n) ? n : null;
+};
+
+function initialForm(target, data) {
+    if (!target) return {};
+    const { kind, id } = target;
+    if (kind === 'account') {
+        const a = data.accounts.find((x) => x.id === id);
+        const entry = a ? latestEntry(data, a.id) : null;
+        return {
+            name: a?.name ?? '',
+            institution: a?.institution ?? 'pko',
+            type: a?.type ?? 'everyday',
+            currency: a?.currency ?? 'PLN',
+            owner: a?.owner ?? 'Shared',
+            note: a?.note ?? '',
+            balance: entry ? String(entry.amount) : '',
+        };
+    }
+    if (kind === 'category') {
+        const c = data.categories.find((x) => x.id === id);
+        return {
+            label: c?.label ?? '',
+            emoji: c?.emoji ?? '💸',
+            color: c?.color ?? '#34d399',
+            monthlyBudgetPLN: c?.monthlyBudgetPLN ? String(c.monthlyBudgetPLN) : '',
+            owner: c?.owner ?? 'Shared',
+        };
+    }
+    if (kind === 'planned') {
+        const p = data.planned.find((x) => x.id === id);
+        return {
+            emoji: p?.emoji ?? '📌',
+            label: p?.label ?? '',
+            month: p?.month ?? monthKey(),
+            amount: p?.amount ? String(p.amount) : '',
+            currency: p?.currency ?? 'PLN',
+            savedPLN: p?.savedPLN ? String(p.savedPLN) : '0',
+            done: Boolean(p?.done),
+        };
+    }
+    if (kind === 'transaction') {
+        const t = data.transactions.find((x) => x.id === id);
+        return {
+            date: t?.date ?? '',
+            merchant: t?.merchant ?? '',
+            note: t?.note ?? '',
+            amount: t ? String(Math.abs(t.amount)) : '',
+            currency: t?.currency ?? 'PLN',
+            type: t?.type ?? 'expense',
+            categoryId: t?.categoryId ?? 'uncategorized',
+            accountId: t?.accountId ?? data.accounts[0]?.id ?? '',
+            owner: t?.owner ?? 'Shared',
+        };
+    }
+    return {};
+}
+
+export default function EditSheet({ target, onClose, data, rates, update }) {
+    const dialogRef = useRef(null);
+    const [form, setForm] = useState({});
+    const open = Boolean(target);
+    const isNew = open && !target.id;
+
+    useEffect(() => {
+        const d = dialogRef.current;
+        if (!d) return;
+        if (open) {
+            setForm(initialForm(target, data));
+            if (!d.open) d.showModal();
+        } else if (d.open) {
+            d.close();
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [target]);
+
+    useEffect(() => {
+        const d = dialogRef.current;
+        if (!d) return;
+        const onCancel = (e) => {
+            e.preventDefault();
+            onClose();
+        };
+        let pressedOut = false;
+        const outside = (e) => {
+            const r = d.getBoundingClientRect();
+            return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+        };
+        const onDown = (e) => { pressedOut = outside(e); };
+        const onUp = (e) => { if (pressedOut && outside(e)) onClose(); };
+        d.addEventListener('cancel', onCancel);
+        d.addEventListener('pointerdown', onDown);
+        d.addEventListener('pointerup', onUp);
+        return () => {
+            d.removeEventListener('cancel', onCancel);
+            d.removeEventListener('pointerdown', onDown);
+            d.removeEventListener('pointerup', onUp);
+        };
+    }, [onClose]);
+
+    const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e?.target ? e.target.value : e }));
+
+    const handleSave = (e) => {
+        e.preventDefault();
+        const { kind, id } = target;
+
+        if (kind === 'account') {
+            const name = form.name.trim();
+            const balance = toNum(form.balance);
+            update(
+                (draft) => {
+                    const at = new Date().toISOString();
+                    let acc = draft.accounts.find((a) => a.id === id);
+                    if (!acc) {
+                        acc = { id: uid(), archived: false, lastImportedAt: null };
+                        draft.accounts.push(acc);
+                    }
+                    const prev = latestEntry(draft, acc.id);
+                    const curChanged = acc.currency && acc.currency !== form.currency;
+                    Object.assign(acc, {
+                        name,
+                        institution: form.institution,
+                        country: inferCountry(form.institution, form.currency),
+                        type: form.type,
+                        currency: form.currency,
+                        owner: form.owner || 'Shared',
+                        note: form.note.trim(),
+                    });
+                    if (balance !== null && (!prev || prev.amount !== balance || curChanged)) {
+                        draft.balances.push({ id: uid(), accountId: acc.id, amount: balance, at });
+                    }
+                },
+                isNew ? `Added ${name}` : `Updated ${name}`
+            );
+        } else if (kind === 'category') {
+            const label = form.label.trim();
+            update(
+                (draft) => {
+                    let c = draft.categories.find((x) => x.id === id);
+                    if (!c) {
+                        c = { id: `cat_${uid()}`, kind: 'expense' };
+                        draft.categories.push(c);
+                    }
+                    Object.assign(c, {
+                        label,
+                        emoji: form.emoji.trim() || '💸',
+                        color: form.color || '#34d399',
+                        monthlyBudgetPLN: toNum(form.monthlyBudgetPLN) || null,
+                        owner: form.owner || 'Shared',
+                    });
+                },
+                isNew ? `Added ${label}` : `Saved ${label}`
+            );
+        } else if (kind === 'planned') {
+            const label = form.label.trim();
+            update(
+                (draft) => {
+                    let p = draft.planned.find((x) => x.id === id);
+                    if (!p) {
+                        p = { id: uid() };
+                        draft.planned.push(p);
+                    }
+                    Object.assign(p, {
+                        emoji: form.emoji.trim() || '📌',
+                        label,
+                        month: form.month,
+                        amount: toNum(form.amount) || null,
+                        currency: form.currency || 'PLN',
+                        savedPLN: toNum(form.savedPLN) || 0,
+                        done: Boolean(form.done),
+                    });
+                },
+                isNew ? `Added ${label}` : `Saved ${label}`
+            );
+        } else if (kind === 'transaction') {
+            const rawAmt = Math.abs(toNum(form.amount) || 0);
+            const signed = form.type === 'income' ? rawAmt : -rawAmt;
+            const amountPLN = Math.round(toPLN(signed, form.currency, rates) * 100) / 100;
+            update(
+                (draft) => {
+                    const t = draft.transactions.find((x) => x.id === id);
+                    if (!t) return;
+                    Object.assign(t, {
+                        date: form.date,
+                        merchant: form.merchant.trim() || 'Transaction',
+                        note: form.note.trim(),
+                        amount: signed,
+                        currency: form.currency,
+                        amountPLN,
+                        type: form.type,
+                        categoryId: form.type === 'transfer' ? 'transfer' : form.categoryId,
+                        accountId: form.accountId,
+                        owner: form.owner,
+                        needsReview: false,
+                    });
+                },
+                'Saved transaction'
+            );
+        }
+        onClose();
+    };
+
+    const handleRemove = () => {
+        const { kind, id } = target;
+        if (kind === 'account') {
+            const name = data.accounts.find((a) => a.id === id)?.name;
+            update((draft) => {
+                const a = draft.accounts.find((x) => x.id === id);
+                if (a) a.archived = true;
+            }, `Archived ${name}`);
+        } else if (kind === 'category') {
+            const label = data.categories.find((c) => c.id === id)?.label;
+            update((draft) => {
+                const c = draft.categories.find((x) => x.id === id);
+                if (c) c.monthlyBudgetPLN = null;
+            }, `Removed budget on ${label}`);
+        } else if (kind === 'planned') {
+            const label = data.planned.find((p) => p.id === id)?.label;
+            update((draft) => {
+                draft.planned = draft.planned.filter((p) => p.id !== id);
+            }, `Deleted ${label}`);
+        } else if (kind === 'transaction') {
+            update((draft) => {
+                draft.transactions = draft.transactions.filter((t) => t.id !== id);
+            }, 'Deleted transaction');
+        }
+        onClose();
+    };
+
+    const kind = target?.kind;
+    const valid =
+        kind === 'account'
+            ? Boolean(form.name?.trim())
+            : kind === 'category'
+            ? Boolean(form.label?.trim())
+            : kind === 'planned'
+            ? Boolean(form.label?.trim() && form.month)
+            : kind === 'transaction'
+            ? Boolean(form.merchant?.trim() && toNum(form.amount) > 0)
+            : false;
+
+    return (
+        <dialog ref={dialogRef} className="sheet" closedby="any" aria-labelledby="edit-sheet-title">
+            {open && (
+                <form className="sheet-inner" onSubmit={handleSave}>
+                    <div className="sheet-head">
+                        <h1 id="edit-sheet-title">{TITLES[kind][isNew ? 0 : 1]}</h1>
+                        <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
+                            <X size={18} />
+                        </button>
+                    </div>
+
+                    {kind === 'account' && (
+                        <>
+                            <div className="field-row">
+                                <div className="field">
+                                    <label htmlFor="ed-acc-name">Account Name</label>
+                                    <input id="ed-acc-name" className="input" autoFocus={isNew} value={form.name ?? ''} onChange={set('name')} placeholder="e.g. PKO BP" />
+                                </div>
+                                <div className="field">
+                                    <label htmlFor="ed-acc-inst">Institution</label>
+                                    <select id="ed-acc-inst" className="select" value={form.institution ?? 'pko'} onChange={set('institution')}>
+                                        {Object.values(INSTITUTIONS).map((i) => (
+                                            <option key={i.id} value={i.id}>{i.name}</option>
+                                        ))}
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div className="field">
+                                <span className="label">Type</span>
+                                <div className="chip-row">
+                                    {TYPE_ORDER.map((t) => (
+                                        <button key={t} type="button" className="chip" aria-pressed={form.type === t} onClick={() => set('type')(t)}>
+                                            {ACCOUNT_TYPES[t].label}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+
+                            <div className="field-row">
+                                <div className="field">
+                                    <label htmlFor="ed-acc-bal">Current Balance</label>
+                                    <input id="ed-acc-bal" className="input num" inputMode="decimal" value={form.balance ?? ''} onChange={set('balance')} placeholder="0" />
+                                </div>
+                                <div className="field">
+                                    <label htmlFor="ed-acc-cur">Currency</label>
+                                    <select id="ed-acc-cur" className="select" value={form.currency ?? 'PLN'} onChange={set('currency')}>
+                                        {CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div className="field">
+                                <label htmlFor="ed-acc-note">Note (optional)</label>
+                                <input id="ed-acc-note" className="input" value={form.note ?? ''} onChange={set('note')} placeholder="e.g. Main salary + rent" />
+                            </div>
+                        </>
+                    )}
+
+                    {kind === 'category' && (
+                        <>
+                            <div style={{ display: 'grid', gridTemplateColumns: '68px 1fr', gap: 10 }}>
+                                <div className="field">
+                                    <label htmlFor="ed-cat-emoji">Emoji</label>
+                                    <input id="ed-cat-emoji" className="input" style={{ textAlign: 'center' }} maxLength={4} value={form.emoji ?? ''} onChange={set('emoji')} />
+                                </div>
+                                <div className="field">
+                                    <label htmlFor="ed-cat-label">Envelope Name</label>
+                                    <input id="ed-cat-label" className="input" autoFocus={isNew} value={form.label ?? ''} onChange={set('label')} placeholder="e.g. Groceries" />
+                                </div>
+                            </div>
+                            <div className="field-row">
+                                <div className="field">
+                                    <label htmlFor="ed-cat-amt">Monthly Budget (PLN)</label>
+                                    <input id="ed-cat-amt" className="input num" inputMode="decimal" value={form.monthlyBudgetPLN ?? ''} onChange={set('monthlyBudgetPLN')} placeholder="e.g. 2500" />
+                                </div>
+                                <div className="field">
+                                    <label htmlFor="ed-cat-owner">Owner</label>
+                                    <select id="ed-cat-owner" className="select" value={form.owner ?? 'Shared'} onChange={set('owner')}>
+                                        {OWNERS.map((o) => <option key={o} value={o}>{o}</option>)}
+                                    </select>
+                                </div>
+                            </div>
+                        </>
+                    )}
+
+                    {kind === 'planned' && (
+                        <>
+                            <div style={{ display: 'grid', gridTemplateColumns: '68px 1fr', gap: 10 }}>
+                                <div className="field">
+                                    <label htmlFor="ed-pl-emoji">Emoji</label>
+                                    <input id="ed-pl-emoji" className="input" style={{ textAlign: 'center' }} maxLength={4} value={form.emoji ?? ''} onChange={set('emoji')} />
+                                </div>
+                                <div className="field">
+                                    <label htmlFor="ed-pl-label">Event / Big Buy</label>
+                                    <input id="ed-pl-label" className="input" value={form.label ?? ''} onChange={set('label')} />
+                                </div>
+                            </div>
+                            <div className="field-row">
+                                <div className="field">
+                                    <label htmlFor="ed-pl-month">Target Month</label>
+                                    <input id="ed-pl-month" type="month" className="input" value={form.month ?? ''} onChange={set('month')} />
+                                </div>
+                                <div className="field">
+                                    <label htmlFor="ed-pl-cur">Currency</label>
+                                    <select id="ed-pl-cur" className="select" value={form.currency ?? 'PLN'} onChange={set('currency')}>
+                                        {CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                                    </select>
+                                </div>
+                            </div>
+                            <div className="field-row">
+                                <div className="field">
+                                    <label htmlFor="ed-pl-amt">Estimated Cost</label>
+                                    <input id="ed-pl-amt" className="input num" inputMode="decimal" value={form.amount ?? ''} onChange={set('amount')} placeholder="TBD" />
+                                </div>
+                                <div className="field">
+                                    <label htmlFor="ed-pl-saved">Sinking Fund Saved (PLN)</label>
+                                    <input id="ed-pl-saved" className="input num" inputMode="decimal" value={form.savedPLN ?? ''} onChange={set('savedPLN')} />
+                                </div>
+                            </div>
+                            <label className="toggle-label">
+                                <input type="checkbox" checked={Boolean(form.done)} onChange={(e) => set('done')(e.target.checked)} />
+                                <span>Marked as paid / completed</span>
+                            </label>
+                        </>
+                    )}
+
+                    {kind === 'transaction' && (
+                        <>
+                            <div className="field">
+                                <label htmlFor="ed-tx-merch">Merchant / Description</label>
+                                <input id="ed-tx-merch" className="input" value={form.merchant ?? ''} onChange={set('merchant')} />
+                            </div>
+                            <div className="field-row">
+                                <div className="field">
+                                    <label htmlFor="ed-tx-date">Date</label>
+                                    <input id="ed-tx-date" type="date" className="input" value={form.date ?? ''} onChange={set('date')} />
+                                </div>
+                                <div className="field">
+                                    <label htmlFor="ed-tx-type">Type</label>
+                                    <select id="ed-tx-type" className="select" value={form.type ?? 'expense'} onChange={set('type')}>
+                                        <option value="expense">Expense</option>
+                                        <option value="income">Income</option>
+                                        <option value="transfer">Internal Transfer</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div className="field-row">
+                                <div className="field">
+                                    <label htmlFor="ed-tx-amt">Amount</label>
+                                    <input id="ed-tx-amt" className="input num" inputMode="decimal" value={form.amount ?? ''} onChange={set('amount')} />
+                                </div>
+                                <div className="field">
+                                    <label htmlFor="ed-tx-cur">Currency</label>
+                                    <select id="ed-tx-cur" className="select" value={form.currency ?? 'PLN'} onChange={set('currency')}>
+                                        {CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                                    </select>
+                                </div>
+                            </div>
+                            <div className="field-row">
+                                <div className="field">
+                                    <label htmlFor="ed-tx-cat">Category</label>
+                                    <select id="ed-tx-cat" className="select" value={form.categoryId ?? 'uncategorized'} onChange={set('categoryId')}>
+                                        {data.categories.map((c) => (
+                                            <option key={c.id} value={c.id}>{c.emoji} {c.label}</option>
+                                        ))}
+                                    </select>
+                                </div>
+                                <div className="field">
+                                    <label htmlFor="ed-tx-owner">Who</label>
+                                    <select id="ed-tx-owner" className="select" value={form.owner ?? 'Shared'} onChange={set('owner')}>
+                                        {OWNERS.map((o) => <option key={o} value={o}>{o}</option>)}
+                                    </select>
+                                </div>
+                            </div>
+                            <div className="field">
+                                <label htmlFor="ed-tx-note">Note</label>
+                                <input id="ed-tx-note" className="input" value={form.note ?? ''} onChange={set('note')} />
+                            </div>
+                        </>
+                    )}
+
+                    <div className="sheet-actions">
+                        {!isNew && (
+                            <button type="button" className="btn btn-danger" onClick={handleRemove} aria-label="Delete">
+                                <Trash2 size={16} />
+                            </button>
+                        )}
+                        <button type="submit" className="btn btn-primary" disabled={!valid}>
+                            {isNew ? 'Add' : 'Save Changes'}
+                        </button>
+                    </div>
+                </form>
+            )}
+        </dialog>
+    );
+}
