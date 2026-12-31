@@ -1036,3 +1036,251 @@ input[type="range"] {
 .profile-mini-stats strong {
   font-size: 0.84rem;
 }
+
+/* ---------- Timeflow-Inspired Ledger Notebook ---------- */
+.tf-notebook {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+}
+
+.tf-page {
+  flex: 1;
+  min-width: 0;
+  background: linear-gradient(180deg, rgba(22, 27, 42, 0.96) 0%, rgba(14, 18, 29, 0.98) 100%);
+  border: 1px solid var(--border-strong);
+  border-radius: 22px 6px 6px 22px;
+  padding: 20px;
+  box-shadow: var(--shadow), inset 6px 0 18px -10px rgba(0, 0, 0, 0.7);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.tf-page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.tf-ledger {
+  display: flex;
+  flex-direction: column;
+}
+.tf-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 8px;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.88rem;
+  color: var(--text-2);
+  width: 100%;
+  text-align: left;
+}
+.tf-row strong {
+  color: var(--text);
+  font-weight: 700;
+}
+.tf-row-btn {
+  border-radius: 8px;
+  transition: background 0.14s;
+}
+.tf-row-btn:hover {
+  background: var(--surface-2);
+}
+
+/* Colored Right-Edge Bookmark Tabs (Timeflow signature) */
+.tf-bookmarks {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 14px 0;
+  flex-shrink: 0;
+}
+.tf-bookmark {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 52px;
+  padding: 10px 4px;
+  border-radius: 0 12px 12px 0;
+  background: color-mix(in srgb, var(--bm-color) 24%, #141928);
+  border: 1px solid color-mix(in srgb, var(--bm-color) 50%, transparent);
+  border-left: none;
+  color: var(--bm-color);
+  transition: transform 0.16s var(--ease), background 0.16s, color 0.16s, width 0.16s;
+}
+.tf-bookmark:hover {
+  background: color-mix(in srgb, var(--bm-color) 38%, #141928);
+  transform: translateX(2px);
+}
+.tf-bookmark.is-active {
+  background: var(--bm-color);
+  color: #080b12;
+  width: 58px;
+  box-shadow: 4px 6px 20px -6px color-mix(in srgb, var(--bm-color) 70%, transparent);
+}
+.tf-bm-text {
+  font-size: 0.63rem;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 1;
+}
+
+@media (max-width: 520px) {
+  .tf-notebook {
+    flex-direction: column-reverse;
+  }
+  .tf-page {
+    border-radius: 18px;
+    padding: 16px;
+  }
+  .tf-bookmarks {
+    flex-direction: row;
+    padding: 0 0 8px 0;
+    overflow-x: auto;
+  }
+  .tf-bookmark, .tf-bookmark.is-active {
+    width: auto;
+    flex: 1;
+    border-radius: 12px;
+    border: 1px solid color-mix(in srgb, var(--bm-color) 50%, transparent);
+    padding: 8px 6px;
+  }
+}
+
+/* ---------- 7-Day Colored Block Week Planner ---------- */
+.week-columns {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+}
+@media (max-width: 520px) {
+  .week-columns {
+    gap: 5px;
+  }
+}
+
+.day-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 5px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  transition: border-color 0.15s, background 0.15s, transform 0.15s;
+}
+.day-col:hover {
+  background: var(--surface-2);
+  transform: translateY(-1px);
+}
+.day-col.is-active {
+  border-color: var(--emerald);
+  background: rgba(52, 211, 153, 0.08);
+  box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.35);
+}
+.day-col.is-over {
+  border-color: var(--rose);
+}
+.day-col-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--text);
+}
+.day-stack {
+  width: 100%;
+  height: 122px;
+  border-radius: 9px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: rgba(255, 255, 255, 0.04);
+  padding: 2px;
+}
+.day-seg {
+  width: 100%;
+  border-radius: 4px;
+  min-height: 3px;
+  transition: height 0.25s var(--ease);
+}
+.day-seg-free {
+  width: 100%;
+  border-radius: 4px;
+  background: rgba(52, 211, 153, 0.18);
+  border: 1px dashed rgba(52, 211, 153, 0.55);
+  min-height: 4px;
+}
+.day-col-free {
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.day-detail-card {
+  padding: 15px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.day-block-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.hour-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.step-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-2);
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+.step-btn:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.step-input {
+  width: 46px;
+  text-align: center;
+  padding: 4px 2px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--border);
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text);
+}
+.step-input:focus {
+  outline: none;
+  border-color: var(--emerald);
+}

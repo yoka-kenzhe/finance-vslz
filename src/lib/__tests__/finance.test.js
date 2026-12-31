@@ -314,6 +314,22 @@ describe('Personal evaluations (Us tab: income, hourly worth, recurring, 168h bu
         // 168 - (50 + 4/4.3333 + 56 + 6 + 12 + 20) = ~23.1h free
         expect(ev.freeHoursPerWeek).toBeGreaterThan(20);
         expect(ev.timeStatus).toBe('healthy');
+        expect(ev.dayBreakdown).toHaveLength(7);
+        expect(ev.dayBreakdown[0].key).toBe('mon');
+    });
+
+    it('computes per-weekday 24h colored blocks accurately and flags overbooked days', () => {
+        const doc = seedDataV3();
+        const yernar = evaluateProfile(doc.profiles[0], FALLBACK_RATES);
+        expect(yernar.dayBreakdown).toHaveLength(7);
+        const mon = yernar.dayBreakdown.find((d) => d.key === 'mon');
+        // Mon: 7.5 sleep + 10 work + 1.5 gym + 1.5 rest + 2 family = 22.5h -> 1.5h free
+        expect(mon.allocated).toBe(22.5);
+        expect(mon.free).toBe(1.5);
+        expect(mon.over).toBe(false);
+        const sat = yernar.dayBreakdown.find((d) => d.key === 'sat');
+        // Sat has way more free time than Mon
+        expect(sat.free).toBeGreaterThan(mon.free);
     });
 
     it('detects burnout when weekly allocated hours exceed 168 and aggregates couple totals', () => {

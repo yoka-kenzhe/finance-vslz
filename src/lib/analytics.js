@@ -1,6 +1,6 @@
 // Pure financial analytics, pace calculations, recurring detection, and 12-month forecast engine.
 import { FALLBACK_RATES, toPLN, toUSD, fromUSD } from '../currencyService';
-import { ACCOUNT_TYPES, monthKey } from './schema';
+import { ACCOUNT_TYPES, WEEKDAYS, monthKey, spreadWeeklyToDays } from './schema';
 
 export function latestEntry(data, accountId) {
     let best = null;
@@ -614,22 +614,81 @@ export function evaluateProfile(profile, rates = FALLBACK_RATES) {
     const netContributionPLN = totalIncomePLN - totalRecurringPLN;
     const netHourlyPLN = totalWorkHoursPerMonth > 0 ? netContributionPLN / totalWorkHoursPerMonth : 0;
 
-    const blocks = (profile.timeBlocks || []).map((b) => ({
-        ...b,
-        hoursPerWeek: Math.max(Number(b.hoursPerWeek) || 0, 0),
-    }));
-    const nonWorkAllocatedPerWeek = blocks.reduce((sum, b) => sum + b.hoursPerWeek, 0);
-    const allocatedHoursPerWeek = totalWorkHoursPerWeek + nonWorkAllocatedPerWeek;
+    const blocks = (profile.timeBlocks || []).map((b) => {
+        const days = b.days && typeof b.days === 'object'
+            ? b.days
+            : spreadWeeklyToDays(b.hoursPerWeek, b.label);
+        const normDays = {};
+        let weeklySum = 0;
+        for (const wd of WEEKDAYS) {
+            const v = Math.max(Number(days[wd.key]) || 0, 0);
+            normDays[wd.key] = Math.round(v * 10) / 10;
+            weeklySum += normDays[wd.key];
+        }
+        return {
+            ...b,
+            days: normDays,
+            hoursPerWeek: Math.round(weeklySum * 10) / 10,
+        };
+    });
+
+    const hasExplicitWorkBlock = blocks.some((b) => b.isWork);
+    const workBlockHoursWk = blocks
+        .filter((b) => b.isWork)
+        .reduce((s, b) => s + b.hoursPerWeek, 0);
+    const scheduledNonWorkPerWeek = blocks
+        .filter((b) => !b.isWork)
+        .reduce((s, b) => s + b.hoursPerWeek, 0);
+
+    // Per-day 24h breakdown for the 7-day colored block week planner
+    const dayBreakdown = WEEKDAYS.map((wd) => {
+        const dayBlocks = blocks.map((b) => ({
+            id: b.id,
+            label: b.label,
+            emoji: b.emoji,
+            color: b.color || '#60a5fa',
+            isWork: Boolean(b.isWork),
+            hours: b.days[wd.key] || 0,
+        }));
+        const allocated = Math.round(dayBlocks.reduce((s, x) => s + x.hours, 0) * 10) / 10;
+        const free = Math.round((24 - allocated) * 10) / 10;
+        return {
+            ...wd,
+            blocks: dayBlocks,
+            allocated,
+            free,
+            over: free < 0,
+        };
+    });
+
+    const allocatedHoursPerWeek = hasExplicitWorkBlock
+        ? workBlockHoursWk + scheduledNonWorkPerWeek
+        : totalWorkHoursPerWeek + scheduledNonWorkPerWeek;
     const freeHoursPerWeek = HOURS_PER_WEEK - allocatedHoursPerWeek;
     const freeHoursPerDay = freeHoursPerWeek / 7;
 
     const timeStatus = freeHoursPerWeek < 0 ? 'burnout' : freeHoursPerWeek < 10 ? 'tight' : 'healthy';
+    const moodLabel =
+        freeHoursPerWeek < 0
+            ? 'Burnout risk'
+            : freeHoursPerWeek < 10
+            ? 'On edge'
+            : freeHoursPerWeek < 20
+            ? 'Steady'
+            : 'Energized';
+    const stressLabel =
+        totalWorkHoursPerWeek >= 55 || freeHoursPerWeek < 5
+            ? 'High'
+            : totalWorkHoursPerWeek >= 45 || freeHoursPerWeek < 14
+            ? 'Moderate'
+            : 'Low';
 
     return {
         ...profile,
         streams,
         recurring,
         blocks,
+        dayBreakdown,
         salaryIncomePLN: Math.round(salaryIncomePLN),
         sideIncomePLN: Math.round(sideIncomePLN),
         totalIncomePLN: Math.round(totalIncomePLN),
@@ -637,6 +696,7 @@ export function evaluateProfile(profile, rates = FALLBACK_RATES) {
         netContributionPLN: Math.round(netContributionPLN),
         totalWorkHoursPerWeek: Math.round(totalWorkHoursPerWeek * 10) / 10,
         totalWorkHoursPerMonth: Math.round(totalWorkHoursPerMonth * 10) / 10,
+        workBlockHoursWk: Math.round(workBlockHoursWk * 10) / 10,
         baseHourlyPLN: Math.round(baseHourlyPLN),
         blendedHourlyPLN: Math.round(blendedHourlyPLN),
         netHourlyPLN: Math.round(netHourlyPLN),
@@ -644,6 +704,8 @@ export function evaluateProfile(profile, rates = FALLBACK_RATES) {
         freeHoursPerWeek: Math.round(freeHoursPerWeek * 10) / 10,
         freeHoursPerDay: Math.round(freeHoursPerDay * 10) / 10,
         timeStatus,
+        moodLabel,
+        stressLabel,
     };
 }
 

@@ -153,12 +153,47 @@ export const DEFAULT_PAYCHECK_STEPS = [
     { id: 'pc_ibkr', title: 'Wire Surplus to Shared IBKR', sub: 'Convert PLN → USD & invest (logged as Internal Transfer)', amountPLN: 14000, kind: 'invest' },
 ];
 
+export const WEEKDAYS = [
+    { key: 'mon', short: 'Mon', label: 'Monday' },
+    { key: 'tue', short: 'Tue', label: 'Tuesday' },
+    { key: 'wed', short: 'Wed', label: 'Wednesday' },
+    { key: 'thu', short: 'Thu', label: 'Thursday' },
+    { key: 'fri', short: 'Fri', label: 'Friday' },
+    { key: 'sat', short: 'Sat', label: 'Saturday' },
+    { key: 'sun', short: 'Sun', label: 'Sunday' },
+];
+
+export function makeDays(mon, tue, wed, thu, fri, sat, sun) {
+    return { mon, tue, wed, thu, fri, sat, sun };
+}
+
+export function spreadWeeklyToDays(hoursPerWeek = 0, label = '') {
+    const h = Math.max(Number(hoursPerWeek) || 0, 0);
+    const l = label.toLowerCase();
+    if (l.includes('work')) {
+        const wd = Math.round((h / 5) * 2) / 2;
+        return makeDays(wd, wd, wd, wd, wd, 0, 0);
+    }
+    if (l.includes('gym') || l.includes('movement')) {
+        const per = Math.round((h / 4) * 2) / 2;
+        return makeDays(per, 0, per, 0, per, per, 0);
+    }
+    if (l.includes('family')) {
+        const wd = Math.round(((h * 0.45) / 5) * 2) / 2;
+        const we = Math.round(((h * 0.55) / 2) * 2) / 2;
+        return makeDays(wd, wd, wd, wd, wd, we, we);
+    }
+    const perDay = Math.round((h / 7) * 2) / 2;
+    return makeDays(perDay, perDay, perDay, perDay, perDay, perDay, perDay);
+}
+
 export const DEFAULT_PROFILES = [
     {
         id: 'yernar',
         name: 'Yernar',
         avatar: 'man',
         accent: '#34d399',
+        age: 30,
         incomeStreams: [
             { id: 'inc_y_netflix', label: 'Netflix', kind: 'salary', amount: 40000, currency: 'PLN', hoursPerWeek: 50, note: 'Full-time engineering' },
             { id: 'inc_y_mentor', label: 'Mentorship', kind: 'hourly', amount: 100, currency: 'USD', hoursPerMonth: 4, note: '1-on-1 sessions' },
@@ -169,10 +204,11 @@ export const DEFAULT_PROFILES = [
             { id: 'rec_y_tools', label: 'AI & Dev Tools', emoji: '💻', amount: 40, currency: 'USD', frequency: 'monthly' },
         ],
         timeBlocks: [
-            { id: 'tb_y_sleep', label: 'Sleep', emoji: '😴', hoursPerWeek: 54, color: '#6366f1' },
-            { id: 'tb_y_gym', label: 'Gym & Health', emoji: '🏋️', hoursPerWeek: 6, color: '#22d3ee' },
-            { id: 'tb_y_rest', label: 'Rest & Recharge', emoji: '🛋️', hoursPerWeek: 12, color: '#a78bfa' },
-            { id: 'tb_y_family', label: 'Family & Couple Time', emoji: '❤️', hoursPerWeek: 20, color: '#fb7185' },
+            { id: 'tb_y_sleep', label: 'Sleep', emoji: '😴', color: '#6366f1', days: makeDays(7.5, 7.5, 7.5, 7.5, 7.5, 8.5, 8.5) },
+            { id: 'tb_y_work', label: 'Work & Side Gigs', emoji: '💼', color: '#f97316', isWork: true, days: makeDays(10, 10, 10, 10, 10, 1, 0) },
+            { id: 'tb_y_gym', label: 'Gym & Health', emoji: '🏋️', color: '#22d3ee', days: makeDays(1.5, 0, 1.5, 0, 1.5, 1.5, 0) },
+            { id: 'tb_y_rest', label: 'Rest & Recharge', emoji: '🛋️', color: '#a78bfa', days: makeDays(1.5, 2, 1.5, 2, 1.5, 3, 3) },
+            { id: 'tb_y_family', label: 'Family & Couple', emoji: '❤️', color: '#fb7185', days: makeDays(2, 2, 2, 2, 2.5, 6, 6) },
         ],
     },
     {
@@ -180,6 +216,7 @@ export const DEFAULT_PROFILES = [
         name: 'Ayazhan',
         avatar: 'woman',
         accent: '#c084fc',
+        age: 29,
         incomeStreams: [
             { id: 'inc_a_main', label: 'Main Role', kind: 'salary', amount: 18000, currency: 'PLN', hoursPerWeek: 40, note: 'Tap to customize' },
         ],
@@ -189,10 +226,11 @@ export const DEFAULT_PROFILES = [
             { id: 'rec_a_subs', label: 'Apps & Learning', emoji: '📚', amount: 120, currency: 'PLN', frequency: 'monthly' },
         ],
         timeBlocks: [
-            { id: 'tb_a_sleep', label: 'Sleep', emoji: '😴', hoursPerWeek: 56, color: '#6366f1' },
-            { id: 'tb_a_gym', label: 'Movement & Health', emoji: '🧘', hoursPerWeek: 5, color: '#22d3ee' },
-            { id: 'tb_a_rest', label: 'Rest & Self-Time', emoji: '☕', hoursPerWeek: 14, color: '#a78bfa' },
-            { id: 'tb_a_family', label: 'Family & Couple Time', emoji: '❤️', hoursPerWeek: 20, color: '#fb7185' },
+            { id: 'tb_a_sleep', label: 'Sleep', emoji: '😴', color: '#6366f1', days: makeDays(8, 8, 8, 8, 8, 8.5, 8.5) },
+            { id: 'tb_a_work', label: 'Work', emoji: '💼', color: '#f97316', isWork: true, days: makeDays(8, 8, 8, 8, 8, 0, 0) },
+            { id: 'tb_a_gym', label: 'Movement & Health', emoji: '🧘', color: '#22d3ee', days: makeDays(1, 0, 1.5, 0, 1, 1.5, 0) },
+            { id: 'tb_a_rest', label: 'Rest & Self-Time', emoji: '☕', color: '#a78bfa', days: makeDays(2, 2.5, 2, 2.5, 2, 3, 3) },
+            { id: 'tb_a_family', label: 'Family & Couple', emoji: '❤️', color: '#fb7185', days: makeDays(2, 2, 2, 2, 2.5, 6, 6) },
         ],
     },
 ];
@@ -357,12 +395,39 @@ export function migrateToV3(raw, rates = FALLBACK_RATES) {
             paycheckProgress: raw.paycheckProgress || {},
             profiles:
                 Array.isArray(raw.profiles) && raw.profiles.length > 0
-                    ? raw.profiles.map((p) => ({
-                          incomeStreams: [],
-                          recurringExpenses: [],
-                          timeBlocks: [],
-                          ...p,
-                      }))
+                    ? raw.profiles.map((p) => {
+                          const rawBlocks = Array.isArray(p.timeBlocks) ? p.timeBlocks : [];
+                          const blocksWithDays = rawBlocks.map((b) =>
+                              b.days && typeof b.days === 'object'
+                                  ? b
+                                  : { ...b, days: spreadWeeklyToDays(b.hoursPerWeek, b.label) }
+                          );
+                          // Ensure a Work block exists in the 7-day planner if migrating from slider-based blocks
+                          if (!blocksWithDays.some((b) => b.isWork)) {
+                              const workHrs = (p.incomeStreams || []).reduce(
+                                  (sum, s) =>
+                                      sum +
+                                      (s.kind === 'hourly'
+                                          ? (Number(s.hoursPerMonth) || 0) / 4.3333
+                                          : Number(s.hoursPerWeek) || 0),
+                                  0
+                              );
+                              blocksWithDays.splice(1, 0, {
+                                  id: `tb_${p.id}_work`,
+                                  label: 'Work & Side Gigs',
+                                  emoji: '💼',
+                                  color: '#f97316',
+                                  isWork: true,
+                                  days: spreadWeeklyToDays(workHrs || 40, 'work'),
+                              });
+                          }
+                          return {
+                              incomeStreams: [],
+                              recurringExpenses: [],
+                              ...p,
+                              timeBlocks: blocksWithDays,
+                          };
+                      })
                     : base.profiles,
         };
     }

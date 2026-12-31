@@ -213,6 +213,7 @@ export default function App() {
                         >
                             <UsView
                                 data={data}
+                                summary={summary}
                                 rates={rates}
                                 displayCurrency={displayCurrency}
                                 onEdit={setEditTarget}

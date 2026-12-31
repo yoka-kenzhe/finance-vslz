@@ -3,22 +3,34 @@ import {
     Plus,
     Edit3,
     Clock,
-    Wallet,
-    Sparkles,
+    Scale,
+    TrendingUp,
+    TrendingDown,
+    Briefcase,
     Trash2,
     Users,
     ArrowUpRight,
-    Scale,
+    Copy,
+    Minus,
+    Sparkles,
 } from 'lucide-react';
 import { formatMoney, fromPLN, toPLN, CURRENCIES } from '../currencyService';
-import { DEFAULT_PROFILES, uid } from '../lib/schema';
+import { DEFAULT_PROFILES, WEEKDAYS, makeDays, uid } from '../lib/schema';
 import { evaluateCouple, HOURS_PER_WEEK } from '../lib/analytics';
 
-const BLOCK_COLORS = ['#22d3ee', '#a78bfa', '#fb7185', '#fbbf24', '#34d399', '#60a5fa'];
+const BLOCK_COLORS = ['#6366f1', '#f97316', '#22d3ee', '#a78bfa', '#fb7185', '#34d399', '#fbbf24', '#60a5fa'];
 
-/** Minimalist illustrated profile avatars (crisp geometric SVG matching dark-aurora aesthetic). */
-function ProfileAvatar({ kind = 'man', accent = '#34d399', size = 60 }) {
-    const gradId = `av-grad-${kind}`;
+const BOOKMARK_TABS = [
+    { id: 'summary', label: 'Summary', color: '#fb7185', Icon: Scale },
+    { id: 'income', label: 'Income', color: '#f97316', Icon: TrendingUp },
+    { id: 'expenses', label: 'Expenses', color: '#fbbf24', Icon: TrendingDown },
+    { id: 'week', label: 'Week Plan', color: '#a78bfa', Icon: Clock },
+    { id: 'worth', label: 'Worth', color: '#34d399', Icon: Briefcase },
+];
+
+/** Minimalist illustrated profile avatars (man / woman SVG). */
+function ProfileAvatar({ kind = 'man', accent = '#34d399', size = 56 }) {
+    const gradId = `av-grad-${kind}-${size}`;
     return (
         <svg
             width={size}
@@ -31,13 +43,12 @@ function ProfileAvatar({ kind = 'man', accent = '#34d399', size = 60 }) {
             <defs>
                 <linearGradient id={gradId} x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
                     <stop offset="0%" stopColor={accent} stopOpacity="0.28" />
-                    <stop offset="100%" stopColor="#0f172a" stopOpacity="0.9" />
+                    <stop offset="100%" stopColor="#0f172a" stopOpacity="0.92" />
                 </linearGradient>
             </defs>
-            <circle cx="32" cy="32" r="31" fill={`url(#${gradId})`} stroke={accent} strokeOpacity="0.55" strokeWidth="1.5" />
+            <circle cx="32" cy="32" r="31" fill={`url(#${gradId})`} stroke={accent} strokeOpacity="0.6" strokeWidth="1.5" />
             {kind === 'woman' ? (
                 <>
-                    {/* Soft shoulder hair silhouette */}
                     <path
                         d="M19 34C19 21 24.5 14 32 14C39.5 14 45 21 45 34C45 39 43.5 43 41.5 45H22.5C20.5 43 19 39 19 34Z"
                         fill="#1e1b2e"
@@ -45,28 +56,19 @@ function ProfileAvatar({ kind = 'man', accent = '#34d399', size = 60 }) {
                         strokeOpacity="0.45"
                         strokeWidth="1.2"
                     />
-                    {/* Shoulders */}
                     <path d="M14 58C16 48 22.5 44 32 44C41.5 44 48 48 50 58" fill={accent} fillOpacity="0.32" />
-                    {/* Face */}
                     <circle cx="32" cy="29" r="9.5" fill="#f3d6c4" />
-                    {/* Side-swept bangs */}
                     <path d="M22.5 27.5C24 21 28 19 33.5 19.5C38 20 41 22.5 41.5 27.5C38.5 24 34 23 28.5 24C26 24.5 24 25.8 22.5 27.5Z" fill="#1e1b2e" />
-                    {/* Warm smile & eyes */}
                     <circle cx="28.8" cy="29.5" r="1.15" fill="#1e1b2e" />
                     <circle cx="35.2" cy="29.5" r="1.15" fill="#1e1b2e" />
                     <path d="M29.2 33.2C30.8 34.6 33.2 34.6 34.8 33.2" stroke="#9d5d4d" strokeWidth="1.3" strokeLinecap="round" />
                 </>
             ) : (
                 <>
-                    {/* Shoulders */}
                     <path d="M13 58C15.5 47.5 22 43.5 32 43.5C42 43.5 48.5 47.5 51 58" fill={accent} fillOpacity="0.3" />
-                    {/* Neck */}
                     <rect x="28.5" y="37" width="7" height="8" rx="3" fill="#e5c1aa" />
-                    {/* Face */}
                     <circle cx="32" cy="28.5" r="10" fill="#f0ccb6" />
-                    {/* Clean short hair */}
                     <path d="M22 27.5C22 20 26.2 16 32.5 16C38.2 16 42 19.8 42 27.2C39.8 23.2 36.2 21.8 31.8 21.8C27.5 21.8 24.2 23.5 22 27.5Z" fill="#161b28" />
-                    {/* Eyes & smile */}
                     <circle cx="28.6" cy="29" r="1.2" fill="#161b28" />
                     <circle cx="35.4" cy="29" r="1.2" fill="#161b28" />
                     <path d="M29 33.2C30.8 34.6 33.2 34.6 35 33.2" stroke="#8f5946" strokeWidth="1.3" strokeLinecap="round" />
@@ -76,68 +78,683 @@ function ProfileAvatar({ kind = 'man', accent = '#34d399', size = 60 }) {
     );
 }
 
-export default function UsView({ data, rates, displayCurrency, onEdit, update }) {
-    const rawProfiles = data.profiles?.length ? data.profiles : DEFAULT_PROFILES;
-    const couple = useMemo(() => evaluateCouple(rawProfiles, rates), [rawProfiles, rates]);
+/**
+ * Individual Timeflow-inspired Profile Notebook with colored right-edge bookmark tabs
+ * and 7-day colored-block week planner.
+ */
+function ProfileNotebook({
+    prof,
+    summary,
+    rates,
+    displayCurrency,
+    onEdit,
+    update,
+    onSyncIncome,
+    compact = false,
+}) {
+    const [page, setPage] = useState('summary'); // summary | income | expenses | week | worth
+    const [activeDayKey, setActiveDayKey] = useState('mon');
+    const [addingBlock, setAddingBlock] = useState(false);
+    const [newEmoji, setNewEmoji] = useState('📖');
+    const [newLabel, setNewLabel] = useState('');
+    const [newColor, setNewColor] = useState('#34d399');
+    const [newHours, setNewHours] = useState('1.5');
 
-    const [selectedId, setSelectedId] = useState(couple.profiles[0]?.id || 'yernar');
-    const [compareMode, setCompareMode] = useState(false);
-    const [subTab, setSubTab] = useState('money'); // 'money' | 'time'
-
-    // Add custom time block inline state
-    const [addingBlockFor, setAddingBlockFor] = useState(null);
-    const [newBlockEmoji, setNewBlockEmoji] = useState('📖');
-    const [newBlockLabel, setNewBlockLabel] = useState('');
-    const [newBlockHours, setNewBlockHours] = useState('5');
-
-    // Buy-Back-Time calculator state
+    // Buy-back-time calculator state
     const [tradeCost, setTradeCost] = useState('600');
     const [tradeCurrency, setTradeCurrency] = useState('PLN');
     const [tradeHours, setTradeHours] = useState('8');
 
     const fmt = (pln, opts) => formatMoney(fromPLN(pln, displayCurrency, rates), displayCurrency, opts);
 
-    const activeProfile = couple.profiles.find((p) => p.id === selectedId) || couple.profiles[0];
-    const shownProfiles = compareMode ? couple.profiles : activeProfile ? [activeProfile] : [];
+    const selectedDay = prof.dayBreakdown.find((d) => d.key === activeDayKey) || prof.dayBreakdown[0];
 
-    const handleSliderChange = (profileId, blockId, hours) => {
-        const val = Math.max(0, Math.min(84, Number(hours) || 0));
+    const setDayBlockHours = (blockId, dayKey, nextHours) => {
+        const clamped = Math.max(0, Math.min(24, Math.round((Number(nextHours) || 0) * 2) / 2));
         update((draft) => {
-            const p = (draft.profiles || []).find((x) => x.id === profileId);
+            const p = (draft.profiles || []).find((x) => x.id === prof.id);
             const b = p?.timeBlocks?.find((x) => x.id === blockId);
-            if (b) b.hoursPerWeek = val;
+            if (!b) return;
+            if (!b.days) b.days = makeDays(0, 0, 0, 0, 0, 0, 0);
+            b.days[dayKey] = clamped;
         });
     };
 
-    const handleAddTimeBlock = (e, profileId) => {
-        e.preventDefault();
-        const label = newBlockLabel.trim();
-        const hrs = parseFloat(newBlockHours);
-        if (!label || !Number.isFinite(hrs) || hrs <= 0) return;
+    const copyDayToKeys = (sourceDayKey, targetKeys, labelText) => {
         update((draft) => {
-            const p = (draft.profiles || []).find((x) => x.id === profileId);
+            const p = (draft.profiles || []).find((x) => x.id === prof.id);
             if (!p) return;
-            const color = BLOCK_COLORS[(p.timeBlocks?.length || 0) % BLOCK_COLORS.length];
+            for (const b of p.timeBlocks || []) {
+                if (!b.days) continue;
+                const val = Number(b.days[sourceDayKey]) || 0;
+                for (const tk of targetKeys) {
+                    b.days[tk] = val;
+                }
+            }
+        }, `Copied ${selectedDay.short} schedule → ${labelText}`);
+    };
+
+    const addCustomBlock = (e) => {
+        e.preventDefault();
+        const label = newLabel.trim();
+        const hrs = Math.max(0, Math.min(24, parseFloat(newHours) || 0));
+        if (!label) return;
+        update((draft) => {
+            const p = (draft.profiles || []).find((x) => x.id === prof.id);
+            if (!p) return;
+            const days = makeDays(0, 0, 0, 0, 0, 0, 0);
+            days[activeDayKey] = hrs;
             p.timeBlocks.push({
                 id: `tb_${uid()}`,
                 label,
-                emoji: newBlockEmoji.trim() || '⏱️',
-                hoursPerWeek: Math.min(hrs, 60),
-                color,
+                emoji: newEmoji.trim() || '⏱️',
+                color: newColor,
+                days,
             });
-        }, `Added "${label}" (${hrs}h/wk)`);
-        setNewBlockLabel('');
-        setNewBlockHours('5');
-        setAddingBlockFor(null);
+        }, `Added "${label}" block`);
+        setNewLabel('');
+        setNewHours('1.5');
+        setAddingBlock(false);
     };
 
-    const handleDeleteTimeBlock = (profileId, blockId, label) => {
+    const deleteBlock = (blockId, label) => {
         update((draft) => {
-            const p = (draft.profiles || []).find((x) => x.id === profileId);
-            if (!p) return;
-            p.timeBlocks = p.timeBlocks.filter((b) => b.id !== blockId);
+            const p = (draft.profiles || []).find((x) => x.id === prof.id);
+            if (p) p.timeBlocks = p.timeBlocks.filter((b) => b.id !== blockId);
         }, `Removed "${label}"`);
     };
+
+    // Household cash & assets for Timeflow Summary rows
+    const liquidCashPLN = summary?.liquidNetWorthPLN || 0;
+    const totalAssetsPLN = summary?.totalNetWorthPLN || 0;
+
+    // Buy-back-time calculation
+    const tradeCostPLN = toPLN(parseFloat(tradeCost) || 0, tradeCurrency, rates);
+    const tradeHrsNum = Math.max(parseFloat(tradeHours) || 0, 0);
+    const tradeRatePLN = tradeHrsNum > 0 ? tradeCostPLN / tradeHrsNum : 0;
+    const isWorthOutsourcing = tradeHrsNum > 0 && prof.blendedHourlyPLN > 0 && tradeRatePLN < prof.blendedHourlyPLN;
+
+    const moodColor =
+        prof.timeStatus === 'burnout' ? 'var(--rose)' : prof.timeStatus === 'tight' ? 'var(--gold)' : 'var(--emerald)';
+
+    return (
+        <div className="tf-notebook">
+            {/* Main Ledger Page */}
+            <div className="tf-page">
+                {/* Notebook Header */}
+                <div className="tf-page-head">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                        <ProfileAvatar kind={prof.avatar} accent={prof.accent} size={compact ? 42 : 48} />
+                        <div>
+                            <h2 style={{ fontSize: compact ? '1.1rem' : '1.25rem', fontWeight: 800, letterSpacing: '-0.025em', lineHeight: 1.15 }}>
+                                {prof.name}
+                            </h2>
+                            <div className="faint" style={{ fontSize: '0.78rem', fontWeight: 600 }}>
+                                {BOOKMARK_TABS.find((t) => t.id === page)?.label}
+                            </div>
+                        </div>
+                    </div>
+                    <span
+                        className={`pill num ${
+                            prof.timeStatus === 'burnout' ? 'pill-rose' : prof.timeStatus === 'tight' ? 'pill-gold' : 'pill-emerald'
+                        }`}
+                    >
+                        {prof.freeHoursPerWeek}h free / wk
+                    </span>
+                </div>
+
+                {/* ============ PAGE 1: TIMEFLOW SUMMARY LEDGER ============ */}
+                {page === 'summary' && (
+                    <div className="tf-ledger">
+                        <div className="tf-row">
+                            <span>Liquid Cash (Family)</span>
+                            <strong className="num">{fmt(liquidCashPLN)}</strong>
+                        </div>
+                        <div className="tf-row">
+                            <span>Personal Cashflow</span>
+                            <strong className={`num ${prof.netContributionPLN >= 0 ? 'text-emerald' : 'text-rose'}`}>
+                                {fmt(prof.netContributionPLN, { sign: true })} / mo
+                            </strong>
+                        </div>
+                        <button type="button" className="tf-row tf-row-btn" onClick={() => setPage('income')}>
+                            <span>Income</span>
+                            <strong className="num text-emerald">{fmt(prof.totalIncomePLN)}</strong>
+                        </button>
+                        <button type="button" className="tf-row tf-row-btn" onClick={() => setPage('expenses')}>
+                            <span>Personal Expenses</span>
+                            <strong className="num text-rose">−{fmt(prof.totalRecurringPLN)}</strong>
+                        </button>
+                        <div className="tf-row">
+                            <span>Family Assets</span>
+                            <strong className="num">{fmt(totalAssetsPLN)}</strong>
+                        </div>
+                        <button type="button" className="tf-row tf-row-btn" onClick={() => setPage('week')}>
+                            <span>Free Time</span>
+                            <strong className="num" style={{ color: moodColor }}>
+                                {prof.freeHoursPerWeek} hr / wk ({prof.freeHoursPerDay}h/d)
+                            </strong>
+                        </button>
+                        <button type="button" className="tf-row tf-row-btn" onClick={() => setPage('worth')}>
+                            <span>Hourly Rate</span>
+                            <strong className="num text-emerald">{fmt(prof.blendedHourlyPLN)} / hr</strong>
+                        </button>
+                        <div className="tf-row">
+                            <span style={{ color: moodColor, fontWeight: 600 }}>Balance / Mood</span>
+                            <strong style={{ color: moodColor }}>{prof.moodLabel}</strong>
+                        </div>
+                        <div className="tf-row">
+                            <span>Work Stress</span>
+                            <strong>{prof.stressLabel}</strong>
+                        </div>
+                        <div className="tf-row">
+                            <span>Weekly Work Load</span>
+                            <strong className="num">{prof.workBlockHoursWk || prof.totalWorkHoursPerWeek} hr / wk</strong>
+                        </div>
+
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, paddingTop: 14 }}>
+                            <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                style={{ flex: 1 }}
+                                onClick={() => onEdit({ kind: 'personalRecurring', id: null, profileId: prof.id })}
+                            >
+                                <Plus size={14} /> Add Recurring Expense
+                            </button>
+                            <button
+                                type="button"
+                                className="btn btn-secondary btn-sm"
+                                style={{ flex: 1 }}
+                                onClick={() => setPage('week')}
+                            >
+                                <Clock size={14} /> Open Week Plan
+                            </button>
+                        </div>
+                    </div>
+                )}
+
+                {/* ============ PAGE 2: INCOME STREAMS ============ */}
+                {page === 'income' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                            <div>
+                                <div className="faint" style={{ fontSize: '0.75rem' }}>Monthly Total</div>
+                                <div className="num text-emerald" style={{ fontSize: '1.35rem', fontWeight: 800 }}>
+                                    {fmt(prof.totalIncomePLN)} <span className="faint" style={{ fontSize: '0.78rem' }}>/ mo</span>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                onClick={() => onEdit({ kind: 'incomeStream', id: null, profileId: prof.id })}
+                            >
+                                <Plus size={14} /> Add Income
+                            </button>
+                        </div>
+
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                            {prof.streams.map((s) => (
+                                <button
+                                    key={s.id}
+                                    type="button"
+                                    className="tx-row"
+                                    style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
+                                    onClick={() => onEdit({ kind: 'incomeStream', id: s.id, profileId: prof.id })}
+                                >
+                                    <span className="tx-icon">{s.kind === 'hourly' ? '⚡' : '💼'}</span>
+                                    <div className="tx-main">
+                                        <div className="tx-title">{s.label}</div>
+                                        <div className="tx-sub">
+                                            {s.kind === 'hourly'
+                                                ? `${formatMoney(s.amount, s.currency)}/hr · ${s.hoursPerMonth}h/mo`
+                                                : `${formatMoney(s.amount, s.currency)}/mo · ${s.hoursPerWeek}h/wk`}
+                                            {s.note && ` · ${s.note}`}
+                                        </div>
+                                    </div>
+                                    <div className="tx-end">
+                                        <div className="tx-amount num text-emerald">{fmt(s.monthlyPLN)}</div>
+                                        <div className="tx-converted num">≈ {fmt(s.hourlyRatePLN)}/hr</div>
+                                    </div>
+                                </button>
+                            ))}
+                        </div>
+
+                        {onSyncIncome && (
+                            <button type="button" className="btn btn-secondary btn-sm" onClick={onSyncIncome}>
+                                <ArrowUpRight size={14} /> Sync Combined Family Income to Plan 2027
+                            </button>
+                        )}
+                    </div>
+                )}
+
+                {/* ============ PAGE 3: PERSONAL RECURRING EXPENSES ============ */}
+                {page === 'expenses' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                            <div>
+                                <div className="faint" style={{ fontSize: '0.75rem' }}>Monthly Personal Burn</div>
+                                <div className="num text-rose" style={{ fontSize: '1.35rem', fontWeight: 800 }}>
+                                    −{fmt(prof.totalRecurringPLN)} <span className="faint" style={{ fontSize: '0.78rem' }}>/ mo</span>
+                                </div>
+                            </div>
+                            <button
+                                type="button"
+                                className="btn btn-primary btn-sm"
+                                onClick={() => onEdit({ kind: 'personalRecurring', id: null, profileId: prof.id })}
+                            >
+                                <Plus size={14} /> Add Expense
+                            </button>
+                        </div>
+
+                        {prof.recurring.length === 0 ? (
+                            <div className="muted" style={{ padding: '20px 0', textAlign: 'center', fontSize: '0.82rem' }}>
+                                No personal recurring expenses yet.
+                            </div>
+                        ) : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                                {prof.recurring.map((r) => (
+                                    <button
+                                        key={r.id}
+                                        type="button"
+                                        className="tx-row"
+                                        style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
+                                        onClick={() => onEdit({ kind: 'personalRecurring', id: r.id, profileId: prof.id })}
+                                    >
+                                        <span className="tx-icon">{r.emoji || '💸'}</span>
+                                        <div className="tx-main">
+                                            <div className="tx-title">{r.label}</div>
+                                            <div className="tx-sub">
+                                                <span style={{ textTransform: 'capitalize' }}>{r.frequency}</span>
+                                                {r.workHoursCost > 0 && (
+                                                    <span className="pill" style={{ padding: '1px 7px', fontSize: '0.68rem' }}>
+                                                        ⏱ {r.workHoursCost}h work
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </div>
+                                        <div className="tx-end" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                            <div>
+                                                <div className="tx-amount num">{fmt(r.monthlyPLN)}/mo</div>
+                                                {r.currency !== displayCurrency && (
+                                                    <div className="tx-converted num">{formatMoney(r.amount, r.currency)}</div>
+                                                )}
+                                            </div>
+                                            <Edit3 size={13} className="faint" />
+                                        </div>
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                )}
+
+                {/* ============ PAGE 4: 7-DAY COLORED BLOCK WEEK PLANNER ============ */}
+                {page === 'week' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                        {/* Legend of Colored Blocks */}
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 12px', fontSize: '0.74rem' }}>
+                            {prof.blocks.map((b) => (
+                                <span key={b.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                                    <span style={{ width: 10, height: 10, borderRadius: 3, background: b.color }} />
+                                    <span className="muted">{b.label}</span>
+                                    <strong className="num">{b.hoursPerWeek}h</strong>
+                                </span>
+                            ))}
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                                <span style={{ width: 10, height: 10, borderRadius: 3, background: 'rgba(52, 211, 153, 0.28)', border: '1px dashed var(--emerald)' }} />
+                                <span className="muted">Free</span>
+                                <strong className="num text-emerald">{prof.freeHoursPerWeek}h</strong>
+                            </span>
+                        </div>
+
+                        {/* 7-Day Visual Colored-Block Columns (Press any weekday to inspect & edit!) */}
+                        <div className="week-columns" role="tablist" aria-label={`Weekday planner for ${prof.name}`}>
+                            {prof.dayBreakdown.map((day) => {
+                                const isSel = day.key === selectedDay.key;
+                                const totalH = Math.max(24, day.allocated);
+                                return (
+                                    <button
+                                        key={day.key}
+                                        type="button"
+                                        role="tab"
+                                        aria-selected={isSel}
+                                        className={`day-col ${isSel ? 'is-active' : ''} ${day.over ? 'is-over' : ''}`}
+                                        onClick={() => setActiveDayKey(day.key)}
+                                    >
+                                        <span className="day-col-label">{day.short}</span>
+                                        <div className="day-stack" aria-hidden="true">
+                                            {/* Free time block on top if positive */}
+                                            {day.free > 0 && (
+                                                <div
+                                                    className="day-seg-free"
+                                                    style={{ height: `${(day.free / totalH) * 100}%` }}
+                                                    title={`Free: ${day.free}h`}
+                                                />
+                                            )}
+                                            {/* Colored activity blocks */}
+                                            {[...day.blocks]
+                                                .reverse()
+                                                .filter((b) => b.hours > 0)
+                                                .map((b) => (
+                                                    <div
+                                                        key={b.id}
+                                                        className="day-seg"
+                                                        style={{
+                                                            height: `${(b.hours / totalH) * 100}%`,
+                                                            background: b.color,
+                                                        }}
+                                                        title={`${b.label}: ${b.hours}h`}
+                                                    />
+                                                ))}
+                                        </div>
+                                        <span className={`day-col-free num ${day.over ? 'text-rose' : 'text-emerald'}`}>
+                                            {day.over ? `${day.free}h` : `${day.free}h`}
+                                        </span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+
+                        {/* SELECTED DAY DETAIL (Tap any weekday above -> see what that day consists of & edit numeric hours!) */}
+                        <div className="day-detail-card">
+                            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                                <div>
+                                    <div style={{ fontSize: '0.94rem', fontWeight: 800 }}>
+                                        {selectedDay.label} <span className="faint num" style={{ fontWeight: 600 }}>· 24h breakdown</span>
+                                    </div>
+                                    <div className="muted num" style={{ fontSize: '0.76rem' }}>
+                                        {selectedDay.allocated}h planned ·{' '}
+                                        <strong className={selectedDay.over ? 'text-rose' : 'text-emerald'}>
+                                            {selectedDay.over ? `Over by ${Math.abs(selectedDay.free)}h!` : `${selectedDay.free}h free`}
+                                        </strong>
+                                    </div>
+                                </div>
+
+                                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                    {['mon', 'tue', 'wed', 'thu', 'fri'].includes(selectedDay.key) ? (
+                                        <button
+                                            type="button"
+                                            className="btn btn-secondary btn-sm"
+                                            onClick={() => copyDayToKeys(selectedDay.key, ['mon', 'tue', 'wed', 'thu', 'fri'], 'Mon–Fri')}
+                                        >
+                                            <Copy size={12} /> Apply to Mon–Fri
+                                        </button>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            className="btn btn-secondary btn-sm"
+                                            onClick={() => copyDayToKeys(selectedDay.key, ['sat', 'sun'], 'Sat–Sun')}
+                                        >
+                                            <Copy size={12} /> Apply to Weekend
+                                        </button>
+                                    )}
+                                    <button
+                                        type="button"
+                                        className="btn btn-secondary btn-sm"
+                                        onClick={() => setAddingBlock((v) => !v)}
+                                    >
+                                        <Plus size={12} /> Activity
+                                    </button>
+                                </div>
+                            </div>
+
+                            {/* Horizontal 24h colored proportion bar for the selected day */}
+                            <div style={{ height: 12, borderRadius: 999, overflow: 'hidden', display: 'flex', gap: 2, background: 'var(--surface)' }}>
+                                {selectedDay.blocks
+                                    .filter((b) => b.hours > 0)
+                                    .map((b) => (
+                                        <div
+                                            key={b.id}
+                                            style={{
+                                                width: `${(b.hours / Math.max(24, selectedDay.allocated)) * 100}%`,
+                                                background: b.color,
+                                                transition: 'width 0.2s var(--ease)',
+                                            }}
+                                            title={`${b.label}: ${b.hours}h`}
+                                        />
+                                    ))}
+                                {selectedDay.free > 0 && (
+                                    <div
+                                        style={{
+                                            width: `${(selectedDay.free / 24) * 100}%`,
+                                            background: 'rgba(52, 211, 153, 0.22)',
+                                        }}
+                                        title={`Free: ${selectedDay.free}h`}
+                                    />
+                                )}
+                            </div>
+
+                            {/* Per-block numeric steppers (NO sliders!) */}
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                                {selectedDay.blocks.map((b) => {
+                                    const fullBlock = prof.blocks.find((x) => x.id === b.id);
+                                    const pctOfDay = Math.round((b.hours / 24) * 100);
+                                    return (
+                                        <div key={b.id} className="day-block-row">
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0, flex: 1 }}>
+                                                <span
+                                                    style={{
+                                                        width: 12,
+                                                        height: 28,
+                                                        borderRadius: 5,
+                                                        background: b.color,
+                                                        flexShrink: 0,
+                                                    }}
+                                                />
+                                                <div style={{ minWidth: 0 }}>
+                                                    <div style={{ fontSize: '0.84rem', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                                        {b.emoji} {b.label}
+                                                    </div>
+                                                    <div className="faint num" style={{ fontSize: '0.72rem' }}>
+                                                        {pctOfDay}% of {selectedDay.short} · {fullBlock?.hoursPerWeek || 0}h/wk
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <div className="hour-stepper">
+                                                <button
+                                                    type="button"
+                                                    className="step-btn"
+                                                    aria-label={`Decrease ${b.label} on ${selectedDay.label}`}
+                                                    onClick={() => setDayBlockHours(b.id, selectedDay.key, b.hours - 0.5)}
+                                                >
+                                                    <Minus size={13} />
+                                                </button>
+                                                <input
+                                                    type="number"
+                                                    step="0.5"
+                                                    min="0"
+                                                    max="24"
+                                                    aria-label={`${b.label} hours on ${selectedDay.label}`}
+                                                    className="step-input num"
+                                                    value={b.hours}
+                                                    onChange={(e) => setDayBlockHours(b.id, selectedDay.key, e.target.value)}
+                                                />
+                                                <span className="faint" style={{ fontSize: '0.72rem', paddingRight: 4 }}>h</span>
+                                                <button
+                                                    type="button"
+                                                    className="step-btn"
+                                                    aria-label={`Increase ${b.label} on ${selectedDay.label}`}
+                                                    onClick={() => setDayBlockHours(b.id, selectedDay.key, b.hours + 0.5)}
+                                                >
+                                                    <Plus size={13} />
+                                                </button>
+                                                {!b.isWork && (
+                                                    <button
+                                                        type="button"
+                                                        className="step-btn"
+                                                        style={{ color: 'var(--text-3)' }}
+                                                        aria-label={`Remove ${b.label}`}
+                                                        onClick={() => deleteBlock(b.id, b.label)}
+                                                    >
+                                                        <Trash2 size={12} />
+                                                    </button>
+                                                )}
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+
+                            {/* Inline Add Colored Block Form */}
+                            {addingBlock && (
+                                <form onSubmit={addCustomBlock} style={{ display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 10, borderTop: '1px solid var(--border)' }}>
+                                    <div style={{ display: 'grid', gridTemplateColumns: '52px 1fr 78px auto', gap: 7 }}>
+                                        <input
+                                            className="input"
+                                            style={{ textAlign: 'center', padding: '8px 6px' }}
+                                            maxLength={4}
+                                            value={newEmoji}
+                                            onChange={(e) => setNewEmoji(e.target.value)}
+                                            aria-label="Emoji"
+                                        />
+                                        <input
+                                            className="input"
+                                            autoFocus
+                                            placeholder="e.g. Commute, Reading, Mentorship…"
+                                            value={newLabel}
+                                            onChange={(e) => setNewLabel(e.target.value)}
+                                            required
+                                        />
+                                        <input
+                                            type="number"
+                                            step="0.5"
+                                            min="0"
+                                            max="24"
+                                            className="input num"
+                                            value={newHours}
+                                            onChange={(e) => setNewHours(e.target.value)}
+                                            aria-label="Hours"
+                                        />
+                                        <button type="submit" className="btn btn-primary btn-sm">
+                                            Add
+                                        </button>
+                                    </div>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                                        <span className="faint" style={{ fontSize: '0.73rem' }}>Block color:</span>
+                                        {BLOCK_COLORS.map((c) => (
+                                            <button
+                                                key={c}
+                                                type="button"
+                                                aria-label={`Color ${c}`}
+                                                onClick={() => setNewColor(c)}
+                                                style={{
+                                                    width: 22,
+                                                    height: 22,
+                                                    borderRadius: 6,
+                                                    background: c,
+                                                    border: newColor === c ? '2.5px solid #ffffff' : '2px solid transparent',
+                                                }}
+                                            />
+                                        ))}
+                                    </div>
+                                </form>
+                            )}
+                        </div>
+                    </div>
+                )}
+
+                {/* ============ PAGE 5: HOURLY WORTH & BUY-BACK-TIME ============ */}
+                {page === 'worth' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10 }}>
+                            <div style={{ padding: 13, borderRadius: 14, background: 'rgba(52, 211, 153, 0.09)', border: '1px solid rgba(52, 211, 153, 0.3)' }}>
+                                <div className="eyebrow text-emerald">Blended Worth</div>
+                                <div className="num" style={{ fontSize: '1.35rem', fontWeight: 800, marginTop: 3 }}>
+                                    {fmt(prof.blendedHourlyPLN)} <span className="faint" style={{ fontSize: '0.78rem' }}>/hr</span>
+                                </div>
+                                <div className="faint num" style={{ fontSize: '0.72rem', marginTop: 2 }}>
+                                    Base: {fmt(prof.baseHourlyPLN)}/hr
+                                </div>
+                            </div>
+                            <div style={{ padding: 13, borderRadius: 14, background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                                <div className="eyebrow">After Personal Burn</div>
+                                <div className="num" style={{ fontSize: '1.35rem', fontWeight: 800, marginTop: 3 }}>
+                                    {fmt(prof.netHourlyPLN)} <span className="faint" style={{ fontSize: '0.78rem' }}>/hr</span>
+                                </div>
+                                <div className="faint" style={{ fontSize: '0.72rem', marginTop: 2 }}>
+                                    Net value kept / hr
+                                </div>
+                            </div>
+                            <div style={{ padding: 13, borderRadius: 14, background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
+                                <div className="eyebrow">168h Week Used</div>
+                                <div className="num" style={{ fontSize: '1.35rem', fontWeight: 800, marginTop: 3 }}>
+                                    {Math.round((prof.allocatedHoursPerWeek / HOURS_PER_WEEK) * 100)}%
+                                </div>
+                                <div className="faint num" style={{ fontSize: '0.72rem', marginTop: 2 }}>
+                                    {prof.freeHoursPerWeek}h/wk unscheduled
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Buy-Back-Time Trade-Off */}
+                        <div style={{ padding: 14, borderRadius: 16, background: 'var(--surface-2)', border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                                <strong style={{ fontSize: '0.86rem' }}>⚡ Buy-Back-Time Trade-Off</strong>
+                                <span className={`pill ${isWorthOutsourcing ? 'pill-emerald' : 'pill-gold'}`}>
+                                    <Sparkles size={12} />
+                                    {tradeHrsNum <= 0
+                                        ? 'Enter hours saved'
+                                        : isWorthOutsourcing
+                                        ? `Worth outsourcing (${fmt(tradeRatePLN)}/hr)`
+                                        : `DIY saves money (${fmt(tradeRatePLN)}/hr)`}
+                                </span>
+                            </div>
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 0.8fr 1fr', gap: 8 }}>
+                                <div className="field" style={{ marginBottom: 0 }}>
+                                    <label>Cost / mo</label>
+                                    <input type="number" className="input num" value={tradeCost} onChange={(e) => setTradeCost(e.target.value)} />
+                                </div>
+                                <div className="field" style={{ marginBottom: 0 }}>
+                                    <label>Cur</label>
+                                    <select className="select" value={tradeCurrency} onChange={(e) => setTradeCurrency(e.target.value)}>
+                                        {CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                                    </select>
+                                </div>
+                                <div className="field" style={{ marginBottom: 0 }}>
+                                    <label>Hrs saved / mo</label>
+                                    <input type="number" step="0.5" className="input num" value={tradeHours} onChange={(e) => setTradeHours(e.target.value)} />
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                )}
+            </div>
+
+            {/* Right-Edge Timeflow Colored Bookmark Tabs */}
+            <div className="tf-bookmarks" role="tablist" aria-label={`${prof.name} notebook sections`}>
+                {BOOKMARK_TABS.map(({ id, label, color, Icon }) => {
+                    const active = page === id;
+                    return (
+                        <button
+                            key={id}
+                            type="button"
+                            role="tab"
+                            aria-selected={active}
+                            title={label}
+                            aria-label={label}
+                            className={`tf-bookmark ${active ? 'is-active' : ''}`}
+                            style={{ '--bm-color': color }}
+                            onClick={() => setPage(id)}
+                        >
+                            <Icon size={18} strokeWidth={2.2} />
+                            <span className="tf-bm-text">{label}</span>
+                        </button>
+                    );
+                })}
+            </div>
+        </div>
+    );
+}
+
+export default function UsView({ data, summary, rates, displayCurrency, onEdit, update }) {
+    const rawProfiles = data.profiles?.length ? data.profiles : DEFAULT_PROFILES;
+    const couple = useMemo(() => evaluateCouple(rawProfiles, rates), [rawProfiles, rates]);
+
+    const [selectedId, setSelectedId] = useState(couple.profiles[0]?.id || 'yernar');
+    const [compareMode, setCompareMode] = useState(false);
+
+    const fmt = (pln, opts) => formatMoney(fromPLN(pln, displayCurrency, rates), displayCurrency, opts);
+    const activeProfile = couple.profiles.find((p) => p.id === selectedId) || couple.profiles[0];
 
     const syncIncomeToPlanner = () => {
         update(
@@ -148,465 +765,15 @@ export default function UsView({ data, rates, displayCurrency, onEdit, update })
         );
     };
 
-    // Buy-back-time calculation
-    const tradeCostPLN = toPLN(parseFloat(tradeCost) || 0, tradeCurrency, rates);
-    const tradeHrsNum = Math.max(parseFloat(tradeHours) || 0, 0);
-    const tradeRatePLN = tradeHrsNum > 0 ? tradeCostPLN / tradeHrsNum : 0;
-    const refHourlyPLN = compareMode ? couple.combinedHourlyPLN : activeProfile?.blendedHourlyPLN || couple.combinedHourlyPLN;
-    const isWorthOutsourcing = tradeHrsNum > 0 && refHourlyPLN > 0 && tradeRatePLN < refHourlyPLN;
-
-    const renderMoneyPanel = (prof) => (
-        <div key={prof.id} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            {/* Personal Financial Summary Strip */}
-            <div className="card" style={{ padding: 18, borderColor: `${prof.accent}44`, display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <ProfileAvatar kind={prof.avatar} accent={prof.accent} size={38} />
-                        <div>
-                            <h2 className="card-title">{`${prof.name}'s Monthly Cashflow`}</h2>
-                            <div className="faint num" style={{ fontSize: '0.75rem' }}>
-                                Worth ~{fmt(prof.blendedHourlyPLN)}/hr · {prof.totalWorkHoursPerWeek}h/wk work
-                            </div>
-                        </div>
-                    </div>
-                    <span className="pill pill-emerald num">
-                        Net {fmt(prof.netContributionPLN)}/mo
-                    </span>
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10 }}>
-                    <div style={{ padding: 12, borderRadius: 14, background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
-                        <div className="faint" style={{ fontSize: '0.72rem' }}>Monthly Income</div>
-                        <div className="num text-emerald" style={{ fontSize: '1.15rem', fontWeight: 800, marginTop: 2 }}>
-                            {fmt(prof.totalIncomePLN)}
-                        </div>
-                    </div>
-                    <div style={{ padding: 12, borderRadius: 14, background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
-                        <div className="faint" style={{ fontSize: '0.72rem' }}>Personal Recurring</div>
-                        <div className="num" style={{ fontSize: '1.15rem', fontWeight: 800, marginTop: 2 }}>
-                            {fmt(prof.totalRecurringPLN)}
-                        </div>
-                    </div>
-                    <div style={{ padding: 12, borderRadius: 14, background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
-                        <div className="faint" style={{ fontSize: '0.72rem' }}>To Family & Invest</div>
-                        <div className="num text-emerald" style={{ fontSize: '1.15rem', fontWeight: 800, marginTop: 2 }}>
-                            {fmt(prof.netContributionPLN)}
-                        </div>
-                    </div>
-                </div>
-            </div>
-
-            {/* Income Streams Card */}
-            <div className="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div className="card-head" style={{ marginBottom: 0 }}>
-                    <div>
-                        <h3 className="card-title">Income Streams</h3>
-                        <div className="faint" style={{ fontSize: '0.74rem' }}>Fixed salary + hourly side gigs (e.g. mentorship)</div>
-                    </div>
-                    <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => onEdit({ kind: 'incomeStream', id: null, profileId: prof.id })}
-                    >
-                        <Plus size={14} /> Add Income
-                    </button>
-                </div>
-
-                {prof.streams.length === 0 ? (
-                    <div className="muted" style={{ fontSize: '0.82rem', padding: '12px 0' }}>
-                        No income streams yet. Add a salary or hourly gig.
-                    </div>
-                ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        {prof.streams.map((s) => (
-                            <button
-                                key={s.id}
-                                type="button"
-                                className="tx-row"
-                                style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
-                                onClick={() => onEdit({ kind: 'incomeStream', id: s.id, profileId: prof.id })}
-                            >
-                                <span className="tx-icon">{s.kind === 'hourly' ? '⚡' : '💼'}</span>
-                                <div className="tx-main">
-                                    <div className="tx-title">{s.label}</div>
-                                    <div className="tx-sub">
-                                        {s.kind === 'hourly' ? (
-                                            <span>
-                                                {formatMoney(s.amount, s.currency)}/hr · {s.hoursPerMonth}h/mo
-                                            </span>
-                                        ) : (
-                                            <span>
-                                                {formatMoney(s.amount, s.currency)}/mo · {s.hoursPerWeek}h/wk
-                                            </span>
-                                        )}
-                                        {s.note && (
-                                            <>
-                                                <span>·</span>
-                                                <span>{s.note}</span>
-                                            </>
-                                        )}
-                                    </div>
-                                </div>
-                                <div className="tx-end">
-                                    <div className="tx-amount num text-emerald">{fmt(s.monthlyPLN)}/mo</div>
-                                    <div className="tx-converted num">≈ {fmt(s.hourlyRatePLN)}/hr</div>
-                                </div>
-                            </button>
-                        ))}
-                    </div>
-                )}
-            </div>
-
-            {/* Personal Recurring Expenses Card */}
-            <div className="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div className="card-head" style={{ marginBottom: 0 }}>
-                    <div>
-                        <h3 className="card-title">{`${prof.name}'s Personal Recurring Expenses`}</h3>
-                        <div className="faint" style={{ fontSize: '0.74rem' }}>
-                            Auto-normalized to monthly · shows work-hours cost at {fmt(prof.blendedHourlyPLN)}/hr
-                        </div>
-                    </div>
-                    <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        onClick={() => onEdit({ kind: 'personalRecurring', id: null, profileId: prof.id })}
-                    >
-                        <Plus size={14} /> Add Expense
-                    </button>
-                </div>
-
-                {prof.recurring.length === 0 ? (
-                    <div className="muted" style={{ fontSize: '0.82rem', padding: '12px 0' }}>
-                        No personal recurring expenses yet — tap Add Expense to track gym, care, hobbies, or subscriptions.
-                    </div>
-                ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        {prof.recurring.map((r) => (
-                            <button
-                                key={r.id}
-                                type="button"
-                                className="tx-row"
-                                style={{ background: 'var(--surface-2)', border: '1px solid var(--border)' }}
-                                onClick={() => onEdit({ kind: 'personalRecurring', id: r.id, profileId: prof.id })}
-                            >
-                                <span className="tx-icon">{r.emoji || '💸'}</span>
-                                <div className="tx-main">
-                                    <div className="tx-title">{r.label}</div>
-                                    <div className="tx-sub">
-                                        <span style={{ textTransform: 'capitalize' }}>{r.frequency}</span>
-                                        {r.frequency !== 'monthly' && (
-                                            <span>({formatMoney(r.amount, r.currency)}/{r.frequency === 'weekly' ? 'wk' : 'yr'})</span>
-                                        )}
-                                        {r.workHoursCost > 0 && (
-                                            <span className="pill" style={{ padding: '1px 7px', fontSize: '0.68rem' }}>
-                                                ⏱ {r.workHoursCost}h work
-                                            </span>
-                                        )}
-                                    </div>
-                                </div>
-                                <div className="tx-end" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                                    <div>
-                                        <div className="tx-amount num">{fmt(r.monthlyPLN)}/mo</div>
-                                        {r.currency !== displayCurrency && r.frequency === 'monthly' && (
-                                            <div className="tx-converted num">{formatMoney(r.amount, r.currency)}</div>
-                                        )}
-                                    </div>
-                                    <Edit3 size={13} className="faint" />
-                                </div>
-                            </button>
-                        ))}
-                    </div>
-                )}
-            </div>
-        </div>
-    );
-
-    const renderTimePanel = (prof) => {
-        const statusPill =
-            prof.timeStatus === 'burnout'
-                ? { cls: 'pill-rose', text: 'Overcommitted — negative free time!' }
-                : prof.timeStatus === 'tight'
-                ? { cls: 'pill-gold', text: 'Tight week (< 10h free)' }
-                : { cls: 'pill-emerald', text: 'Healthy free margin' };
-
-        const workSegment = {
-            id: 'seg_work',
-            label: 'Work & Side Gigs',
-            emoji: '💼',
-            hours: prof.totalWorkHoursPerWeek,
-            color: prof.accent,
-        };
-        const segments = [
-            workSegment,
-            ...prof.blocks.map((b) => ({
-                id: b.id,
-                label: b.label,
-                emoji: b.emoji,
-                hours: b.hoursPerWeek,
-                color: b.color || '#60a5fa',
-            })),
-        ];
-        if (prof.freeHoursPerWeek > 0) {
-            segments.push({
-                id: 'seg_free',
-                label: 'Free Time',
-                emoji: '🌿',
-                hours: prof.freeHoursPerWeek,
-                color: 'rgba(52, 211, 153, 0.35)',
-            });
-        }
-        const barDenom = Math.max(HOURS_PER_WEEK, prof.allocatedHoursPerWeek);
-
-        return (
-            <div key={prof.id} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                {/* Effective Hourly Worth Card */}
-                <div className="card" style={{ padding: 18, borderColor: `${prof.accent}44`, display: 'flex', flexDirection: 'column', gap: 14 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                            <ProfileAvatar kind={prof.avatar} accent={prof.accent} size={38} />
-                            <div>
-                                <h2 className="card-title">{`${prof.name}'s Time & Hourly Worth`}</h2>
-                                <div className="faint num" style={{ fontSize: '0.75rem' }}>
-                                    {prof.totalWorkHoursPerWeek}h/wk ({prof.totalWorkHoursPerMonth}h/mo) across {prof.streams.length} stream{prof.streams.length === 1 ? '' : 's'}
-                                </div>
-                            </div>
-                        </div>
-                        <span className={`pill ${statusPill.cls}`}>{statusPill.text}</span>
-                    </div>
-
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10 }}>
-                        <div style={{ padding: 13, borderRadius: 14, background: 'rgba(52, 211, 153, 0.09)', border: '1px solid rgba(52, 211, 153, 0.3)' }}>
-                            <div className="eyebrow text-emerald">Blended Worth</div>
-                            <div className="num" style={{ fontSize: '1.35rem', fontWeight: 800, marginTop: 3 }}>
-                                {fmt(prof.blendedHourlyPLN)} <span className="faint" style={{ fontSize: '0.78rem' }}>/ hr</span>
-                            </div>
-                            <div className="faint num" style={{ fontSize: '0.72rem', marginTop: 2 }}>
-                                Base job: {fmt(prof.baseHourlyPLN)}/hr
-                                {prof.sideIncomePLN > 0 ? ` · Side +${fmt(prof.sideIncomePLN, { compact: true })}/mo` : ''}
-                            </div>
-                        </div>
-
-                        <div style={{ padding: 13, borderRadius: 14, background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
-                            <div className="eyebrow">After Personal Burn</div>
-                            <div className="num" style={{ fontSize: '1.35rem', fontWeight: 800, marginTop: 3 }}>
-                                {fmt(prof.netHourlyPLN)} <span className="faint" style={{ fontSize: '0.78rem' }}>/ hr</span>
-                            </div>
-                            <div className="faint" style={{ fontSize: '0.72rem', marginTop: 2 }}>
-                                True net hourly value kept
-                            </div>
-                        </div>
-
-                        <div
-                            style={{
-                                padding: 13,
-                                borderRadius: 14,
-                                background: prof.freeHoursPerWeek < 0 ? 'rgba(251, 113, 133, 0.1)' : 'var(--surface-2)',
-                                border: `1px solid ${prof.freeHoursPerWeek < 0 ? 'rgba(251, 113, 133, 0.4)' : 'var(--border)'}`,
-                            }}
-                        >
-                            <div className="eyebrow">Free Time Left</div>
-                            <div
-                                className={`num ${
-                                    prof.timeStatus === 'burnout' ? 'text-rose' : prof.timeStatus === 'tight' ? 'text-gold' : 'text-emerald'
-                                }`}
-                                style={{ fontSize: '1.35rem', fontWeight: 800, marginTop: 3 }}
-                            >
-                                {prof.freeHoursPerWeek}h <span className="faint" style={{ fontSize: '0.78rem' }}>/ wk</span>
-                            </div>
-                            <div className="faint num" style={{ fontSize: '0.72rem', marginTop: 2 }}>
-                                ≈ {prof.freeHoursPerDay} hrs / day unscheduled
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                {/* 168-Hour Weekly Budget Bar & Sliders */}
-                <div className="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 16 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                        <div>
-                            <h3 className="card-title">168-Hour Weekly Budget</h3>
-                            <div className="faint num" style={{ fontSize: '0.74rem' }}>
-                                {prof.allocatedHoursPerWeek}h allocated of {HOURS_PER_WEEK}h total week
-                            </div>
-                        </div>
-                        <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={() => setAddingBlockFor(addingBlockFor === prof.id ? null : prof.id)}
-                        >
-                            <Plus size={14} /> Add Time Block
-                        </button>
-                    </div>
-
-                    {/* Segmented 168h Bar */}
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        <div style={{ height: 14, borderRadius: 999, overflow: 'hidden', display: 'flex', gap: 2, background: 'var(--surface-2)' }}>
-                            {segments
-                                .filter((s) => s.hours > 0)
-                                .map((s) => (
-                                    <div
-                                        key={s.id}
-                                        title={`${s.label}: ${s.hours}h/wk (${Math.round((s.hours / HOURS_PER_WEEK) * 100)}%)`}
-                                        style={{
-                                            width: `${(s.hours / barDenom) * 100}%`,
-                                            background: s.color,
-                                            transition: 'width 0.25s var(--ease)',
-                                        }}
-                                    />
-                                ))}
-                        </div>
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 14px', fontSize: '0.74rem' }}>
-                            {segments
-                                .filter((s) => s.hours > 0)
-                                .map((s) => (
-                                    <span key={s.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                                        <span style={{ width: 8, height: 8, borderRadius: '50%', background: s.color }} />
-                                        <span className="muted">{s.label}</span>
-                                        <strong className="num">{Math.round(s.hours * 10) / 10}h</strong>
-                                    </span>
-                                ))}
-                        </div>
-                    </div>
-
-                    {/* Work Row (synced from Income Streams) */}
-                    <div
-                        style={{
-                            padding: '11px 14px',
-                            borderRadius: 14,
-                            background: 'var(--surface-2)',
-                            border: '1px solid var(--border)',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: 10,
-                            fontSize: '0.82rem',
-                        }}
-                    >
-                        <div>
-                            <strong>💼 Work & Side Gigs</strong>
-                            <div className="faint" style={{ fontSize: '0.73rem' }}>
-                                Synced from {prof.streams.map((s) => s.label).join(' + ') || 'Income Streams'}
-                            </div>
-                        </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                            <strong className="num" style={{ color: prof.accent }}>{prof.totalWorkHoursPerWeek}h / wk</strong>
-                            <button
-                                type="button"
-                                className="btn btn-secondary btn-sm"
-                                onClick={() => setSubTab('money')}
-                            >
-                                Edit Work
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* Editable Self-Care / Life Sliders */}
-                    <div className="grid-2" style={{ gap: 10 }}>
-                        {prof.blocks.map((b) => (
-                            <div
-                                key={b.id}
-                                style={{
-                                    padding: 12,
-                                    borderRadius: 14,
-                                    background: 'var(--surface-2)',
-                                    border: '1px solid var(--border)',
-                                    display: 'flex',
-                                    flexDirection: 'column',
-                                    gap: 8,
-                                }}
-                            >
-                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: '0.82rem' }}>
-                                    <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
-                                        <span>{b.emoji}</span>
-                                        <span>{b.label}</span>
-                                    </span>
-                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                        <strong className="num">{b.hoursPerWeek}h/wk</strong>
-                                        <span className="faint num" style={{ fontSize: '0.72rem' }}>
-                                            ({(b.hoursPerWeek / 7).toFixed(1)}h/d)
-                                        </span>
-                                        <button
-                                            type="button"
-                                            className="icon-btn"
-                                            style={{ width: 24, height: 24, borderRadius: 7, color: 'var(--text-3)' }}
-                                            aria-label={`Delete ${b.label}`}
-                                            onClick={() => handleDeleteTimeBlock(prof.id, b.id, b.label)}
-                                        >
-                                            <Trash2 size={12} />
-                                        </button>
-                                    </div>
-                                </div>
-                                <input
-                                    type="range"
-                                    min="0"
-                                    max={b.label.toLowerCase().includes('sleep') ? 77 : 40}
-                                    step="0.5"
-                                    aria-label={`${b.label} hours per week for ${prof.name}`}
-                                    value={b.hoursPerWeek}
-                                    onChange={(e) => handleSliderChange(prof.id, b.id, e.target.value)}
-                                />
-                            </div>
-                        ))}
-                    </div>
-
-                    {/* Inline Add Custom Time Block Form */}
-                    {addingBlockFor === prof.id && (
-                        <form
-                            onSubmit={(e) => handleAddTimeBlock(e, prof.id)}
-                            style={{
-                                display: 'grid',
-                                gridTemplateColumns: '54px 1fr 90px auto',
-                                gap: 8,
-                                paddingTop: 10,
-                                borderTop: '1px solid var(--border)',
-                            }}
-                        >
-                            <input
-                                className="input"
-                                style={{ textAlign: 'center' }}
-                                maxLength={4}
-                                value={newBlockEmoji}
-                                onChange={(e) => setNewBlockEmoji(e.target.value)}
-                                aria-label="Emoji"
-                            />
-                            <input
-                                className="input"
-                                autoFocus
-                                placeholder="e.g. Commute, Reading, Chores…"
-                                value={newBlockLabel}
-                                onChange={(e) => setNewBlockLabel(e.target.value)}
-                                required
-                            />
-                            <input
-                                type="number"
-                                step="0.5"
-                                min="0.5"
-                                max="60"
-                                className="input num"
-                                placeholder="hrs/wk"
-                                value={newBlockHours}
-                                onChange={(e) => setNewBlockHours(e.target.value)}
-                                required
-                            />
-                            <button type="submit" className="btn btn-primary btn-sm">
-                                Add
-                            </button>
-                        </form>
-                    )}
-                </div>
-            </div>
-        );
-    };
-
     return (
         <>
-            {/* CENTERED PROFILE HERO (MAN & WOMAN AVATARS) */}
-            <section className="hero-card" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+            {/* CENTERED PROFILE AVATAR SWITCHER */}
+            <section className="hero-card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
                 <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
                     <div>
-                        <div className="eyebrow">Personal Evaluations · Money, Worth & Time</div>
+                        <div className="eyebrow">Timeflow Profiles · Money, Worth & Weekly Time</div>
                         <div className="muted num" style={{ fontSize: '0.82rem', marginTop: 3 }}>
-                            Combined Income <strong style={{ color: 'var(--text)' }}>{fmt(couple.combinedIncomePLN)}/mo</strong> · Combined Worth{' '}
+                            Household Income <strong style={{ color: 'var(--text)' }}>{fmt(couple.combinedIncomePLN)}/mo</strong> · Combined Worth{' '}
                             <strong className="text-emerald">{fmt(couple.combinedHourlyPLN)}/hr</strong> ·{' '}
                             <strong>{couple.totalFreeHoursWk}h/wk</strong> free
                         </div>
@@ -626,7 +793,7 @@ export default function UsView({ data, rates, displayCurrency, onEdit, update })
                     </div>
                 </div>
 
-                {/* Centered Side-by-Side Profile Cards */}
+                {/* Centered Side-by-Side Man & Woman Profile Cards */}
                 <div className="profile-hero-grid">
                     {couple.profiles.map((prof) => {
                         const isSelected = !compareMode && selectedId === prof.id;
@@ -644,19 +811,19 @@ export default function UsView({ data, rates, displayCurrency, onEdit, update })
                                     setSelectedId(prof.id);
                                 }}
                             >
-                                <ProfileAvatar kind={prof.avatar} accent={prof.accent} size={62} />
-                                <div style={{ fontSize: '1.05rem', fontWeight: 800, marginTop: 8 }}>{prof.name}</div>
-                                <div className="faint" style={{ fontSize: '0.74rem', marginTop: 1 }}>
-                                    {prof.streams.map((s) => s.label).join(' · ') || 'Tap to set work'}
+                                <ProfileAvatar kind={prof.avatar} accent={prof.accent} size={58} />
+                                <div style={{ fontSize: '1.02rem', fontWeight: 800, marginTop: 7 }}>{prof.name}</div>
+                                <div className="faint" style={{ fontSize: '0.73rem', marginTop: 1 }}>
+                                    {prof.streams.map((s) => s.label).join(' · ') || 'Tap to edit'}
                                 </div>
 
                                 <div className="profile-mini-stats">
                                     <div>
-                                        <span className="faint">Recurring</span>
+                                        <span className="faint">Expenses</span>
                                         <strong className="num">{fmt(prof.totalRecurringPLN, { compact: true })}</strong>
                                     </div>
                                     <div>
-                                        <span className="faint">Worth / hr</span>
+                                        <span className="faint">Hourly</span>
                                         <strong className="num text-emerald">{fmt(prof.blendedHourlyPLN)}</strong>
                                     </div>
                                     <div>
@@ -680,109 +847,38 @@ export default function UsView({ data, rates, displayCurrency, onEdit, update })
                 </div>
             </section>
 
-            {/* SUB-TABS: MONEY & RECURRING vs TIME & WORTH */}
-            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                <div role="tablist" aria-label="Personal evaluation mode" className="subtabs">
-                    <button
-                        type="button"
-                        role="tab"
-                        aria-selected={subTab === 'money'}
-                        className="subtab"
-                        onClick={() => setSubTab('money')}
-                    >
-                        <Wallet size={15} />
-                        <span>Money & Recurring</span>
-                    </button>
-                    <button
-                        type="button"
-                        role="tab"
-                        aria-selected={subTab === 'time'}
-                        className="subtab"
-                        onClick={() => setSubTab('time')}
-                    >
-                        <Clock size={15} />
-                        <span>Time & Worth (168h)</span>
-                    </button>
+            {/* TIMEFLOW NOTEBOOK(S) */}
+            {compareMode ? (
+                <div className="grid-2" style={{ alignItems: 'start', gap: 18 }}>
+                    {couple.profiles.map((prof) => (
+                        <ProfileNotebook
+                            key={prof.id}
+                            prof={prof}
+                            summary={summary}
+                            rates={rates}
+                            displayCurrency={displayCurrency}
+                            onEdit={onEdit}
+                            update={update}
+                            onSyncIncome={syncIncomeToPlanner}
+                            compact
+                        />
+                    ))}
                 </div>
-
-                {!compareMode && activeProfile && (
-                    <span className="muted" style={{ fontSize: '0.78rem' }}>
-                        Viewing <strong style={{ color: 'var(--text)' }}>{activeProfile.name}</strong> · click the other avatar above to switch
-                    </span>
-                )}
-            </div>
-
-            {/* ACTIVE SUB-TAB CONTENT */}
-            <div className={compareMode ? 'grid-2' : ''} style={{ alignItems: 'start', display: compareMode ? 'grid' : 'flex', flexDirection: 'column', gap: 18 }}>
-                {shownProfiles.map((prof) => (subTab === 'money' ? renderMoneyPanel(prof) : renderTimePanel(prof)))}
-            </div>
-
-            {/* BUY-BACK-TIME TRADE-OFF CALCULATOR (on Time & Worth sub-tab) */}
-            {subTab === 'time' && (
-                <section className="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-                            <Scale size={18} className="text-emerald" />
-                            <div>
-                                <h3 className="card-title">Buy-Back-Time Calculator</h3>
-                                <div className="faint" style={{ fontSize: '0.75rem' }}>
-                                    Should you pay for cleaning, delivery, or help vs. doing it yourself?
-                                </div>
-                            </div>
-                        </div>
-                        <span className={`pill ${isWorthOutsourcing ? 'pill-emerald' : 'pill-gold'}`}>
-                            <Sparkles size={12} />
-                            {tradeHrsNum <= 0
-                                ? 'Enter hours saved'
-                                : isWorthOutsourcing
-                                ? `Worth outsourcing (${fmt(tradeRatePLN)}/hr vs ${fmt(refHourlyPLN)}/hr worth)`
-                                : `DIY saves money (${fmt(tradeRatePLN)}/hr vs ${fmt(refHourlyPLN)}/hr worth)`}
-                        </span>
+            ) : (
+                activeProfile && (
+                    <div style={{ maxWidth: 820, width: '100%', margin: '0 auto' }}>
+                        <ProfileNotebook
+                            key={activeProfile.id}
+                            prof={activeProfile}
+                            summary={summary}
+                            rates={rates}
+                            displayCurrency={displayCurrency}
+                            onEdit={onEdit}
+                            update={update}
+                            onSyncIncome={syncIncomeToPlanner}
+                        />
                     </div>
-
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10, alignItems: 'end' }}>
-                        <div className="field" style={{ marginBottom: 0 }}>
-                            <label htmlFor="bbt-cost">Service Cost / mo</label>
-                            <input
-                                id="bbt-cost"
-                                type="number"
-                                className="input num"
-                                value={tradeCost}
-                                onChange={(e) => setTradeCost(e.target.value)}
-                            />
-                        </div>
-                        <div className="field" style={{ marginBottom: 0 }}>
-                            <label htmlFor="bbt-cur">Currency</label>
-                            <select
-                                id="bbt-cur"
-                                className="select"
-                                value={tradeCurrency}
-                                onChange={(e) => setTradeCurrency(e.target.value)}
-                            >
-                                {CURRENCIES.map((c) => (
-                                    <option key={c} value={c}>{c}</option>
-                                ))}
-                            </select>
-                        </div>
-                        <div className="field" style={{ marginBottom: 0 }}>
-                            <label htmlFor="bbt-hrs">Hours Saved / mo</label>
-                            <input
-                                id="bbt-hrs"
-                                type="number"
-                                step="0.5"
-                                className="input num"
-                                value={tradeHours}
-                                onChange={(e) => setTradeHours(e.target.value)}
-                            />
-                        </div>
-                        <div style={{ padding: '10px 14px', borderRadius: 12, background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
-                            <div className="faint" style={{ fontSize: '0.72rem' }}>Effective Cost / hr</div>
-                            <div className="num" style={{ fontSize: '1.05rem', fontWeight: 800 }}>
-                                {fmt(tradeRatePLN)} / hr
-                            </div>
-                        </div>
-                    </div>
-                </section>
+                )
             )}
         </>
     );
