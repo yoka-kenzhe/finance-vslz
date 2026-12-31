@@ -62,23 +62,29 @@ function initialForm(target, data) {
         };
     }
     if (kind === 'incomeStream') {
-        const prof = (data.profiles || []).find((p) => p.id === target.profileId);
+        const prof =
+            target.profileId === 'family'
+                ? data.commonProfile
+                : (data.profiles || []).find((p) => p.id === target.profileId);
         const s = (prof?.incomeStreams || []).find((x) => x.id === id);
         return {
             label: s?.label ?? '',
             streamKind: s?.kind ?? 'salary',
             amount: s ? String(s.amount) : '',
             currency: s?.currency ?? 'PLN',
-            hoursPerWeek: s?.hoursPerWeek ? String(s.hoursPerWeek) : '40',
+            hoursPerWeek: s?.hoursPerWeek !== undefined ? String(s.hoursPerWeek) : target.profileId === 'family' ? '0' : '40',
             hoursPerMonth: s?.hoursPerMonth ? String(s.hoursPerMonth) : '4',
             note: s?.note ?? '',
         };
     }
     if (kind === 'personalRecurring') {
-        const prof = (data.profiles || []).find((p) => p.id === target.profileId);
+        const prof =
+            target.profileId === 'family'
+                ? data.commonProfile
+                : (data.profiles || []).find((p) => p.id === target.profileId);
         const r = (prof?.recurringExpenses || []).find((x) => x.id === id);
         return {
-            emoji: r?.emoji ?? '✨',
+            emoji: r?.emoji ?? (target.profileId === 'family' ? '🏠' : '✨'),
             label: r?.label ?? '',
             amount: r ? String(r.amount) : '',
             currency: r?.currency ?? 'PLN',
@@ -231,7 +237,10 @@ export default function EditSheet({ target, onClose, data, rates, update }) {
             const isHourly = form.streamKind === 'hourly';
             update(
                 (draft) => {
-                    const prof = (draft.profiles || []).find((p) => p.id === target.profileId);
+                    const prof =
+                        target.profileId === 'family'
+                            ? draft.commonProfile
+                            : (draft.profiles || []).find((p) => p.id === target.profileId);
                     if (!prof) return;
                     let s = prof.incomeStreams.find((x) => x.id === id);
                     if (!s) {
@@ -254,7 +263,10 @@ export default function EditSheet({ target, onClose, data, rates, update }) {
             const label = form.label.trim();
             update(
                 (draft) => {
-                    const prof = (draft.profiles || []).find((p) => p.id === target.profileId);
+                    const prof =
+                        target.profileId === 'family'
+                            ? draft.commonProfile
+                            : (draft.profiles || []).find((p) => p.id === target.profileId);
                     if (!prof) return;
                     let r = prof.recurringExpenses.find((x) => x.id === id);
                     if (!r) {
@@ -360,12 +372,18 @@ export default function EditSheet({ target, onClose, data, rates, update }) {
             }, `Deleted group "${name}"`);
         } else if (kind === 'incomeStream') {
             update((draft) => {
-                const prof = (draft.profiles || []).find((p) => p.id === target.profileId);
+                const prof =
+                    target.profileId === 'family'
+                        ? draft.commonProfile
+                        : (draft.profiles || []).find((p) => p.id === target.profileId);
                 if (prof) prof.incomeStreams = prof.incomeStreams.filter((x) => x.id !== id);
             }, 'Deleted income stream');
         } else if (kind === 'personalRecurring') {
             update((draft) => {
-                const prof = (draft.profiles || []).find((p) => p.id === target.profileId);
+                const prof =
+                    target.profileId === 'family'
+                        ? draft.commonProfile
+                        : (draft.profiles || []).find((p) => p.id === target.profileId);
                 if (prof) prof.recurringExpenses = prof.recurringExpenses.filter((x) => x.id !== id);
             }, 'Deleted recurring expense');
         } else if (kind === 'category') {

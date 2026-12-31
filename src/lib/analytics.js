@@ -727,3 +727,61 @@ export function evaluateCouple(profiles = [], rates = FALLBACK_RATES) {
         totalFreeHoursWk,
     };
 }
+
+/**
+ * Evaluate the Common / Family profile combining:
+ * - Shared recurring bills (Apartment, Food, Utilities, Car, Buffer)
+ * - Shared passive/other income streams
+ * - Future planned expenses (linked directly to data.planned)
+ * - Shared 7-day Family Week colored blocks
+ * - Net monthly household investable cashflow
+ */
+export function evaluateCommonProfile(commonProfile, coupleEval, planned = [], rates = FALLBACK_RATES) {
+    const base = evaluateProfile(commonProfile, rates);
+    if (!base) return null;
+
+    const combinedHourlyPLN = coupleEval?.combinedHourlyPLN || 1;
+    const sharedRecurring = (commonProfile.recurringExpenses || []).map((r) => {
+        const monthlyPLN = recurringToMonthlyPLN(r, rates);
+        const workHoursCost = combinedHourlyPLN > 0 ? Math.round((monthlyPLN / combinedHourlyPLN) * 10) / 10 : 0;
+        return { ...r, monthlyPLN: Math.round(monthlyPLN), workHoursCost };
+    });
+    const sharedRecurringPLN = sharedRecurring.reduce((s, r) => s + r.monthlyPLN, 0);
+
+    const openPlanned = (planned || [])
+        .filter((p) => !p.done)
+        .map((p) => {
+            const amountPLN = p.amount ? Math.round(toPLN(Number(p.amount), p.currency || 'PLN', rates)) : 0;
+            return { ...p, amountPLN };
+        })
+        .sort((a, b) => (a.month || '').localeCompare(b.month || ''));
+
+    const plannedTotalPLN = openPlanned.reduce((s, p) => s + p.amountPLN, 0);
+    const plannedMonthlyReservePLN = Math.round(plannedTotalPLN / 12);
+
+    const totalHouseholdIncomePLN = (coupleEval?.combinedIncomePLN || 0) + base.totalIncomePLN;
+    const personalRecurringTotalPLN = coupleEval?.combinedRecurringPLN || 0;
+    const totalAllExpensesPLN = sharedRecurringPLN + personalRecurringTotalPLN;
+    const monthlyCashflowBeforePlannedPLN = totalHouseholdIncomePLN - totalAllExpensesPLN;
+    const monthlyInvestableCashflowPLN = monthlyCashflowBeforePlannedPLN - plannedMonthlyReservePLN;
+
+    // Shared week hours total (doesn't require 24h fill; shows how much shared family time is scheduled)
+    const sharedWeekHours = Math.round(base.blocks.reduce((s, b) => s + b.hoursPerWeek, 0) * 10) / 10;
+
+    return {
+        ...base,
+        recurring: sharedRecurring,
+        sharedRecurringPLN,
+        sharedIncomePLN: base.totalIncomePLN,
+        totalHouseholdIncomePLN,
+        personalRecurringTotalPLN,
+        totalAllExpensesPLN,
+        openPlanned,
+        plannedTotalPLN,
+        plannedMonthlyReservePLN,
+        monthlyCashflowBeforePlannedPLN,
+        monthlyInvestableCashflowPLN,
+        combinedHourlyPLN,
+        sharedWeekHours,
+    };
+}

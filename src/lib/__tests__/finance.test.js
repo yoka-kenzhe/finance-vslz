@@ -12,6 +12,7 @@ import {
     summarizeWorkingVsIdle,
     evaluateProfile,
     evaluateCouple,
+    evaluateCommonProfile,
     recurringToMonthlyPLN,
 } from '../analytics';
 
@@ -353,5 +354,23 @@ describe('Personal evaluations (Us tab: income, hourly worth, recurring, 168h bu
         );
         expect(overworked.freeHoursPerWeek).toBeLessThan(0);
         expect(overworked.timeStatus).toBe('burnout');
+    });
+
+    it('evaluates Common / Family profile combining shared bills, personal recurring, and future planned reserve', () => {
+        const doc = seedDataV3();
+        const couple = evaluateCouple(doc.profiles, FALLBACK_RATES);
+        const common = evaluateCommonProfile(doc.commonProfile, couple, doc.planned, FALLBACK_RATES);
+
+        expect(common.sharedRecurringPLN).toBeGreaterThan(10000); // Rent + Food + Utils + Dining + Transport + Buffer
+        expect(common.openPlanned.length).toBeGreaterThan(0);
+        expect(common.plannedTotalPLN).toBeGreaterThan(0);
+        expect(common.plannedMonthlyReservePLN).toBe(Math.round(common.plannedTotalPLN / 12));
+        expect(common.monthlyInvestableCashflowPLN).toBe(
+            common.totalHouseholdIncomePLN -
+                common.sharedRecurringPLN -
+                common.personalRecurringTotalPLN -
+                common.plannedMonthlyReservePLN
+        );
+        expect(common.sharedWeekHours).toBeGreaterThan(0);
     });
 });

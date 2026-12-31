@@ -256,6 +256,29 @@ export function inferCountry(institution, currency) {
     return 'INTL';
 }
 
+export const DEFAULT_COMMON_PROFILE = {
+    id: 'family',
+    name: 'Family',
+    avatar: 'family',
+    accent: '#38bdf8',
+    incomeStreams: [
+        { id: 'inc_f_rent', label: 'Astana Space / Dividends', kind: 'salary', amount: 0, currency: 'PLN', hoursPerWeek: 0, note: 'Optional shared passive income' },
+    ],
+    recurringExpenses: [
+        { id: 'rec_f_rent', label: 'Apartment Rent', emoji: '🏠', amount: 4600, currency: 'PLN', frequency: 'monthly' },
+        { id: 'rec_f_food', label: 'Groceries & Food', emoji: '🛒', amount: 2500, currency: 'PLN', frequency: 'monthly' },
+        { id: 'rec_f_utils', label: 'Utilities & Internet', emoji: '⚡', amount: 650, currency: 'PLN', frequency: 'monthly' },
+        { id: 'rec_f_dining', label: 'Dining & Delivery', emoji: '🍽️', amount: 1100, currency: 'PLN', frequency: 'monthly' },
+        { id: 'rec_f_transport', label: 'Transport & Car', emoji: '🚗', amount: 650, currency: 'PLN', frequency: 'monthly' },
+        { id: 'rec_f_buffer', label: 'Family Buffer', emoji: '🛟', amount: 2000, currency: 'PLN', frequency: 'monthly' },
+    ],
+    timeBlocks: [
+        { id: 'tb_f_quality', label: 'Couple & Quality Time', emoji: '❤️', color: '#fb7185', days: makeDays(2, 2, 2, 2, 2.5, 6, 6) },
+        { id: 'tb_f_home', label: 'Cooking & Home Admin', emoji: '🍳', color: '#fbbf24', days: makeDays(1.5, 1.5, 1.5, 1.5, 1, 2, 2) },
+        { id: 'tb_f_outings', label: 'Outings & Social', emoji: '🎉', color: '#22d3ee', days: makeDays(0, 0, 0, 0, 1.5, 3, 2) },
+    ],
+};
+
 export function seedDataV3() {
     const at = new Date().toISOString();
     const acc = (id, name, institution, type, currency, amount, note, owner = 'Shared', groupId = null, apy = null, order = 0) => {
@@ -326,6 +349,7 @@ export function seedDataV3() {
         paycheckTemplate: DEFAULT_PAYCHECK_STEPS.map((s) => ({ ...s })),
         paycheckProgress: {},
         profiles: structuredClone(DEFAULT_PROFILES),
+        commonProfile: structuredClone(DEFAULT_COMMON_PROFILE),
     };
 }
 
@@ -429,6 +453,21 @@ export function migrateToV3(raw, rates = FALLBACK_RATES) {
                           };
                       })
                     : base.profiles,
+            commonProfile: raw.commonProfile
+                ? {
+                      ...structuredClone(DEFAULT_COMMON_PROFILE),
+                      ...raw.commonProfile,
+                      incomeStreams: Array.isArray(raw.commonProfile.incomeStreams)
+                          ? raw.commonProfile.incomeStreams
+                          : structuredClone(DEFAULT_COMMON_PROFILE.incomeStreams),
+                      recurringExpenses: Array.isArray(raw.commonProfile.recurringExpenses)
+                          ? raw.commonProfile.recurringExpenses
+                          : structuredClone(DEFAULT_COMMON_PROFILE.recurringExpenses),
+                      timeBlocks: Array.isArray(raw.commonProfile.timeBlocks)
+                          ? raw.commonProfile.timeBlocks
+                          : structuredClone(DEFAULT_COMMON_PROFILE.timeBlocks),
+                  }
+                : structuredClone(DEFAULT_COMMON_PROFILE),
         };
     }
 
