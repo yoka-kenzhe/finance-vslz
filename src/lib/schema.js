@@ -50,6 +50,59 @@ export const ACCOUNT_TYPES = {
 
 export const TYPE_ORDER = ['everyday', 'savings', 'investments', 'cash', 'crypto', 'property'];
 
+export const GROUP_ROLES = {
+    working: { id: 'working', label: 'Working (Earning Return)', short: 'Working', emoji: '📈', color: '#34d399' },
+    idle: { id: 'idle', label: 'Lying Idle (0% / Cash)', short: 'Idle', emoji: '💤', color: '#fbbf24' },
+    reserve: { id: 'reserve', label: 'Reserve & Buffers', short: 'Reserve', emoji: '🛟', color: '#60a5fa' },
+};
+
+export const DEFAULT_ACCOUNT_GROUPS = [
+    {
+        id: 'grp_working',
+        name: 'Working Money',
+        emoji: '📈',
+        role: 'working',
+        color: '#34d399',
+        description: 'Stocks, ETFs, interest deposits & assets earning returns',
+    },
+    {
+        id: 'grp_idle',
+        name: 'Lying Idle',
+        emoji: '💤',
+        role: 'idle',
+        color: '#fbbf24',
+        description: '0% checking accounts & cash sitting unused',
+    },
+    {
+        id: 'grp_reserve',
+        name: 'Emergency & Sinking Funds',
+        emoji: '🛟',
+        role: 'reserve',
+        color: '#60a5fa',
+        description: 'Safety net & planned 2027 goals',
+    },
+];
+
+export function inferDefaultGroupId(acc) {
+    if (!acc) return 'grp_idle';
+    if (acc.type === 'investments' || acc.type === 'crypto' || acc.type === 'property' || acc.institution === 'ibkr') {
+        return 'grp_working';
+    }
+    if (acc.type === 'savings') {
+        return acc.institution === 'kaspi' ? 'grp_working' : 'grp_reserve';
+    }
+    return 'grp_idle';
+}
+
+export function inferDefaultApy(acc) {
+    if (!acc) return 0;
+    if (acc.type === 'investments' || acc.institution === 'ibkr') return 8;
+    if (acc.institution === 'kaspi' && acc.type === 'savings') return 14;
+    if (acc.type === 'savings') return 4.5;
+    if (acc.type === 'property') return 6;
+    return 0;
+}
+
 export const DEFAULT_CATEGORIES = [
     { id: 'groceries', label: 'Groceries', emoji: '🛒', color: '#34d399', kind: 'expense', monthlyBudgetPLN: 2500, owner: 'Shared' },
     { id: 'aya', label: 'Personal · Aya', emoji: '✨', color: '#c084fc', kind: 'expense', monthlyBudgetPLN: 3000, owner: 'Aya' },
@@ -123,33 +176,39 @@ export function inferCountry(institution, currency) {
 
 export function seedDataV3() {
     const at = new Date().toISOString();
-    const acc = (id, name, institution, type, currency, amount, note, owner = 'Shared') => ({
-        account: {
-            id,
-            name,
-            institution,
-            country: inferCountry(institution, currency),
-            type,
-            currency,
-            owner,
-            note,
-            lastImportedAt: null,
-            archived: false,
-        },
-        entry: { id: uid(), accountId: id, amount, at },
-    });
+    const acc = (id, name, institution, type, currency, amount, note, owner = 'Shared', groupId = null, apy = null, order = 0) => {
+        const draftAcc = { id, name, institution, type, currency };
+        return {
+            account: {
+                id,
+                name,
+                institution,
+                country: inferCountry(institution, currency),
+                type,
+                currency,
+                owner,
+                note,
+                groupId: groupId || inferDefaultGroupId(draftAcc),
+                apy: apy !== null ? apy : inferDefaultApy(draftAcc),
+                order,
+                lastImportedAt: null,
+                archived: false,
+            },
+            entry: { id: uid(), accountId: id, amount, at },
+        };
+    };
 
     const seeded = [
-        acc('acc_pko', 'PKO BP', 'pko', 'everyday', 'PLN', 18520, 'Main salary + rent'),
-        acc('acc_mill', 'Bank Millennium', 'millennium', 'everyday', 'PLN', 7200, 'Everyday card & groceries'),
-        acc('acc_pekao', 'Bank Pekao', 'pekao', 'savings', 'PLN', 12000, 'Emergency & 2027 sinking funds'),
-        acc('acc_kaspi', 'Kaspi Bank', 'kaspi', 'savings', 'KZT', 2760000, 'Kaspi Gold + Deposit'),
-        acc('acc_freedom', 'Freedom Bank', 'freedom', 'investments', 'USD', 1500, 'Multi-currency + KZ broker'),
-        acc('acc_ibkr', 'IBKR (Shared)', 'ibkr', 'investments', 'USD', 37600, 'Shared portfolio · ETFs & stocks'),
-        acc('acc_crypto', 'Crypto', 'other', 'crypto', 'USD', 2100, 'Wallets & exchanges'),
-        acc('acc_cash_usd', 'Cash USD', 'other', 'cash', 'USD', 2000, 'Physical cash'),
-        acc('acc_cash_pln', 'Cash PLN', 'other', 'cash', 'PLN', 760, 'Physical cash'),
-        acc('acc_prop', 'Commercial space, Astana', 'other', 'property', 'KZT', 16000000, '60 m² · illiquid'),
+        acc('acc_ibkr', 'IBKR (Shared)', 'ibkr', 'investments', 'USD', 37600, 'Shared portfolio · ETFs & stocks', 'Shared', 'grp_working', 8, 0),
+        acc('acc_kaspi', 'Kaspi Bank', 'kaspi', 'savings', 'KZT', 2760000, 'Kaspi Gold + Deposit', 'Shared', 'grp_working', 14, 1),
+        acc('acc_freedom', 'Freedom Bank', 'freedom', 'investments', 'USD', 1500, 'Multi-currency + KZ broker', 'Shared', 'grp_working', 7, 2),
+        acc('acc_crypto', 'Crypto', 'other', 'crypto', 'USD', 2100, 'Wallets & exchanges', 'Shared', 'grp_working', 0, 3),
+        acc('acc_prop', 'Commercial space, Astana', 'other', 'property', 'KZT', 16000000, '60 m² · illiquid', 'Shared', 'grp_working', 6, 4),
+        acc('acc_pko', 'PKO BP', 'pko', 'everyday', 'PLN', 18520, 'Main salary + rent', 'Shared', 'grp_idle', 0, 0),
+        acc('acc_mill', 'Bank Millennium', 'millennium', 'everyday', 'PLN', 7200, 'Everyday card & groceries', 'Shared', 'grp_idle', 0, 1),
+        acc('acc_cash_usd', 'Cash USD', 'other', 'cash', 'USD', 2000, 'Physical cash', 'Shared', 'grp_idle', 0, 2),
+        acc('acc_cash_pln', 'Cash PLN', 'other', 'cash', 'PLN', 760, 'Physical cash', 'Shared', 'grp_idle', 0, 3),
+        acc('acc_pekao', 'Bank Pekao', 'pekao', 'savings', 'PLN', 12000, 'Emergency & 2027 sinking funds', 'Shared', 'grp_reserve', 4.5, 0),
     ];
 
     return {
@@ -170,6 +229,7 @@ export function seedDataV3() {
             ibkrQueryId: '',
             ibkrToken: '',
         },
+        accountGroups: DEFAULT_ACCOUNT_GROUPS.map((g) => ({ ...g })),
         accounts: seeded.map((s) => s.account),
         balances: seeded.map((s) => s.entry),
         categories: DEFAULT_CATEGORIES.map((c) => ({ ...c })),
@@ -207,13 +267,28 @@ export function migrateToV3(raw, rates = FALLBACK_RATES) {
                 if (def) mergedCats.push({ ...def });
             }
         }
+        const accountGroups =
+            Array.isArray(raw.accountGroups) && raw.accountGroups.length > 0
+                ? raw.accountGroups
+                : base.accountGroups;
+        const validGroupIds = new Set(accountGroups.map((g) => g.id));
+        const fallbackGroupId = accountGroups[0]?.id || 'grp_idle';
+
         return {
             ...base,
             ...raw,
             goal: { ...base.goal, ...raw.goal },
             settings: { ...base.settings, ...raw.settings },
-            accounts: (raw.accounts || base.accounts).map((a) => {
+            accountGroups,
+            accounts: (raw.accounts || base.accounts).map((a, idx) => {
                 const institution = a.institution || inferInstitution(a.name);
+                const enriched = { ...a, institution };
+                const resolvedGroupId =
+                    a.groupId && validGroupIds.has(a.groupId)
+                        ? a.groupId
+                        : validGroupIds.has(inferDefaultGroupId(enriched))
+                        ? inferDefaultGroupId(enriched)
+                        : fallbackGroupId;
                 return {
                     owner: 'Shared',
                     lastImportedAt: null,
@@ -221,6 +296,9 @@ export function migrateToV3(raw, rates = FALLBACK_RATES) {
                     ...a,
                     institution,
                     country: a.country || inferCountry(institution, a.currency),
+                    groupId: resolvedGroupId,
+                    apy: Number.isFinite(Number(a.apy)) ? Number(a.apy) : inferDefaultApy(enriched),
+                    order: Number.isFinite(Number(a.order)) ? Number(a.order) : idx,
                 };
             }),
             balances: Array.isArray(raw.balances) ? raw.balances : [],
@@ -237,12 +315,16 @@ export function migrateToV3(raw, rates = FALLBACK_RATES) {
 
     if (raw.version === 2) {
         const at = new Date().toISOString();
-        const accounts = (raw.accounts || []).map((a) => {
+        const accounts = (raw.accounts || []).map((a, idx) => {
             const institution = inferInstitution(a.name);
+            const enriched = { ...a, institution };
             return {
                 ...a,
                 institution,
                 country: inferCountry(institution, a.currency),
+                groupId: inferDefaultGroupId(enriched),
+                apy: inferDefaultApy(enriched),
+                order: idx,
                 owner: 'Shared',
                 lastImportedAt: null,
                 archived: Boolean(a.archived),
@@ -255,6 +337,7 @@ export function migrateToV3(raw, rates = FALLBACK_RATES) {
         const ensureInst = (inst, name, type, currency, note) => {
             if (!existingInst.has(inst)) {
                 const id = uid();
+                const enriched = { institution: inst, type, currency };
                 accounts.push({
                     id,
                     name,
@@ -262,6 +345,9 @@ export function migrateToV3(raw, rates = FALLBACK_RATES) {
                     country: inferCountry(inst, currency),
                     type,
                     currency,
+                    groupId: inferDefaultGroupId(enriched),
+                    apy: inferDefaultApy(enriched),
+                    order: accounts.length,
                     owner: 'Shared',
                     note,
                     lastImportedAt: null,

@@ -3,7 +3,7 @@ import { convert, toPLN, fromPLN, formatMoney, FALLBACK_RATES } from '../../curr
 import { migrateToV3, seedDataV3, normalizeTransaction } from '../schema';
 import { parseAmount, parseDate, parseTabularRows, parseStatementPdfText } from '../importers';
 import { prepareImportBatch, categorizeTransaction, findSimilarPending, suggestCategoryFromHistory } from '../categorizer';
-import { summarizeMonth, buildYearForecast } from '../analytics';
+import { summarizeMonth, buildYearForecast, accountsWithBalances, reorderAccount, moveGroupOrder, summarizeWorkingVsIdle } from '../analytics';
 
 describe('Currency service', () => {
     it('converts between PLN, USD, KZT, and EUR accurately', () => {
@@ -231,5 +231,39 @@ describe('Categorization, deduplication, and analytics', () => {
             { id: 'h1', merchant: 'KAWIARNIA AROMA WARSAW', note: '', categoryId: 'dining', needsReview: false },
         ];
         expect(suggestCategoryFromHistory(pending[0], history)).toBe('dining');
+    });
+});
+
+describe('Account groups, drag reorder, and Working vs Idle capital efficiency', () => {
+    it('reorders accounts within a group and moves accounts across groups cleanly', () => {
+        const doc = seedDataV3();
+        // Move PKO from grp_idle into grp_working right before acc_kaspi
+        const moved = reorderAccount(doc, 'acc_pko', 'grp_working', 'acc_kaspi');
+        expect(moved).toBe(true);
+        const workingIds = doc.accounts
+            .filter((a) => a.groupId === 'grp_working')
+            .sort((a, b) => a.order - b.order)
+            .map((a) => a.id);
+        expect(workingIds[0]).toBe('acc_ibkr');
+        expect(workingIds[1]).toBe('acc_pko');
+        expect(workingIds[2]).toBe('acc_kaspi');
+
+        // Reorder groups
+        expect(moveGroupOrder(doc, 'grp_idle', -1)).toBe(true);
+        expect(doc.accountGroups[0].id).toBe('grp_idle');
+    });
+
+    it('computes Working vs Idle split, weighted APY, and passive return accurately', () => {
+        const doc = seedDataV3();
+        const enriched = accountsWithBalances(doc, FALLBACK_RATES);
+        const eff = summarizeWorkingVsIdle(enriched, doc.accountGroups);
+
+        expect(eff.workingAccounts.length).toBeGreaterThan(0);
+        expect(eff.idleAccounts.length).toBeGreaterThan(0);
+        expect(eff.workingPct + eff.idlePct).toBeGreaterThanOrEqual(99);
+        expect(eff.workingPct + eff.idlePct).toBeLessThanOrEqual(101);
+        expect(eff.estAnnualReturnPLN).toBeGreaterThan(0);
+        expect(eff.weightedApy).toBeGreaterThan(0);
+        expect(eff.idleOpportunity6PctPLN).toBeGreaterThan(0);
     });
 });

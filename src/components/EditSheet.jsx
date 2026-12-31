@@ -3,10 +3,13 @@ import { X, Trash2 } from 'lucide-react';
 import { CURRENCIES, toPLN } from '../currencyService';
 import {
     ACCOUNT_TYPES,
+    DEFAULT_ACCOUNT_GROUPS,
+    GROUP_ROLES,
     INSTITUTIONS,
     OWNERS,
     TYPE_ORDER,
     inferCountry,
+    inferDefaultApy,
     monthKey,
     uid,
 } from '../lib/schema';
@@ -14,10 +17,13 @@ import { latestEntry } from '../lib/analytics';
 
 const TITLES = {
     account: ['New Account', 'Edit Account'],
+    group: ['New Account Group', 'Edit Group'],
     category: ['New Budget Envelope', 'Edit Envelope'],
     planned: ['New Planned Cost', 'Edit Planned Cost'],
     transaction: ['New Transaction', 'Edit Transaction'],
 };
+
+const GROUP_COLORS = ['#34d399', '#fbbf24', '#60a5fa', '#a78bfa', '#fb7185', '#22d3ee'];
 
 const toNum = (s) => {
     const n = parseFloat(String(s ?? '').replace(/\s/g, '').replace(',', '.'));
@@ -30,14 +36,27 @@ function initialForm(target, data) {
     if (kind === 'account') {
         const a = data.accounts.find((x) => x.id === id);
         const entry = a ? latestEntry(data, a.id) : null;
+        const groups = data.accountGroups?.length ? data.accountGroups : DEFAULT_ACCOUNT_GROUPS;
         return {
             name: a?.name ?? '',
             institution: a?.institution ?? 'pko',
             type: a?.type ?? 'everyday',
             currency: a?.currency ?? 'PLN',
+            groupId: a?.groupId ?? groups[0]?.id ?? 'grp_idle',
+            apy: a && Number.isFinite(Number(a.apy)) ? String(a.apy) : String(inferDefaultApy(a || { type: 'everyday' })),
             owner: a?.owner ?? 'Shared',
             note: a?.note ?? '',
             balance: entry ? String(entry.amount) : '',
+        };
+    }
+    if (kind === 'group') {
+        const g = (data.accountGroups || []).find((x) => x.id === id);
+        return {
+            emoji: g?.emoji ?? '📁',
+            name: g?.name ?? '',
+            role: g?.role ?? 'working',
+            color: g?.color ?? '#34d399',
+            description: g?.description ?? '',
         };
     }
     if (kind === 'category') {
@@ -130,12 +149,13 @@ export default function EditSheet({ target, onClose, data, rates, update }) {
         if (kind === 'account') {
             const name = form.name.trim();
             const balance = toNum(form.balance);
+            const apy = Math.max(toNum(form.apy) ?? 0, 0);
             update(
                 (draft) => {
                     const at = new Date().toISOString();
                     let acc = draft.accounts.find((a) => a.id === id);
                     if (!acc) {
-                        acc = { id: uid(), archived: false, lastImportedAt: null };
+                        acc = { id: uid(), archived: false, lastImportedAt: null, order: draft.accounts.length };
                         draft.accounts.push(acc);
                     }
                     const prev = latestEntry(draft, acc.id);
@@ -146,6 +166,9 @@ export default function EditSheet({ target, onClose, data, rates, update }) {
                         country: inferCountry(form.institution, form.currency),
                         type: form.type,
                         currency: form.currency,
+                        groupId: form.groupId,
+                        apy,
+                        yieldMode: apy > 0 ? 'working' : undefined,
                         owner: form.owner || 'Shared',
                         note: form.note.trim(),
                     });
@@ -154,6 +177,28 @@ export default function EditSheet({ target, onClose, data, rates, update }) {
                     }
                 },
                 isNew ? `Added ${name}` : `Updated ${name}`
+            );
+        } else if (kind === 'group') {
+            const name = form.name.trim();
+            update(
+                (draft) => {
+                    if (!Array.isArray(draft.accountGroups)) {
+                        draft.accountGroups = DEFAULT_ACCOUNT_GROUPS.map((g) => ({ ...g }));
+                    }
+                    let g = draft.accountGroups.find((x) => x.id === id);
+                    if (!g) {
+                        g = { id: `grp_${uid()}` };
+                        draft.accountGroups.push(g);
+                    }
+                    Object.assign(g, {
+                        emoji: form.emoji.trim() || '📁',
+                        name,
+                        role: form.role || 'reserve',
+                        color: form.color || '#34d399',
+                        description: form.description.trim(),
+                    });
+                },
+                isNew ? `Created group "${name}"` : `Saved group "${name}"`
             );
         } else if (kind === 'category') {
             const label = form.label.trim();
@@ -231,6 +276,17 @@ export default function EditSheet({ target, onClose, data, rates, update }) {
                 const a = draft.accounts.find((x) => x.id === id);
                 if (a) a.archived = true;
             }, `Archived ${name}`);
+        } else if (kind === 'group') {
+            const remaining = (data.accountGroups || []).filter((g) => g.id !== id);
+            if (remaining.length === 0) return; // keep at least 1 group
+            const fallbackId = remaining[0].id;
+            const name = (data.accountGroups || []).find((g) => g.id === id)?.name;
+            update((draft) => {
+                draft.accountGroups = draft.accountGroups.filter((g) => g.id !== id);
+                for (const acc of draft.accounts) {
+                    if (acc.groupId === id) acc.groupId = fallbackId;
+                }
+            }, `Deleted group "${name}"`);
         } else if (kind === 'category') {
             const label = data.categories.find((c) => c.id === id)?.label;
             update((draft) => {
@@ -254,6 +310,8 @@ export default function EditSheet({ target, onClose, data, rates, update }) {
     const valid =
         kind === 'account'
             ? Boolean(form.name?.trim())
+            : kind === 'group'
+            ? Boolean(form.name?.trim())
             : kind === 'category'
             ? Boolean(form.label?.trim())
             : kind === 'planned'
@@ -261,6 +319,8 @@ export default function EditSheet({ target, onClose, data, rates, update }) {
             : kind === 'transaction'
             ? Boolean(form.merchant?.trim() && toNum(form.amount) > 0)
             : false;
+
+    const groupsList = data.accountGroups?.length ? data.accountGroups : DEFAULT_ACCOUNT_GROUPS;
 
     return (
         <dialog ref={dialogRef} className="sheet" closedby="any" aria-labelledby="edit-sheet-title">
@@ -314,9 +374,82 @@ export default function EditSheet({ target, onClose, data, rates, update }) {
                                 </div>
                             </div>
 
+                            <div className="field-row">
+                                <div className="field">
+                                    <label htmlFor="ed-acc-group">Account Group</label>
+                                    <select id="ed-acc-group" className="select" value={form.groupId ?? groupsList[0]?.id} onChange={set('groupId')}>
+                                        {groupsList.map((g) => (
+                                            <option key={g.id} value={g.id}>{g.emoji} {g.name}</option>
+                                        ))}
+                                    </select>
+                                </div>
+                                <div className="field">
+                                    <label htmlFor="ed-acc-apy">Est. Annual Yield (APY %)</label>
+                                    <input id="ed-acc-apy" className="input num" inputMode="decimal" value={form.apy ?? ''} onChange={set('apy')} placeholder="0 (idle) or e.g. 8" />
+                                </div>
+                            </div>
+
                             <div className="field">
                                 <label htmlFor="ed-acc-note">Note (optional)</label>
                                 <input id="ed-acc-note" className="input" value={form.note ?? ''} onChange={set('note')} placeholder="e.g. Main salary + rent" />
+                            </div>
+                        </>
+                    )}
+
+                    {kind === 'group' && (
+                        <>
+                            <div style={{ display: 'grid', gridTemplateColumns: '68px 1fr', gap: 10 }}>
+                                <div className="field">
+                                    <label htmlFor="ed-grp-emoji">Emoji</label>
+                                    <input id="ed-grp-emoji" className="input" style={{ textAlign: 'center' }} maxLength={4} value={form.emoji ?? ''} onChange={set('emoji')} />
+                                </div>
+                                <div className="field">
+                                    <label htmlFor="ed-grp-name">Group Name</label>
+                                    <input id="ed-grp-name" className="input" autoFocus={isNew} value={form.name ?? ''} onChange={set('name')} placeholder="e.g. Dividend Engine, Cash Buffer…" />
+                                </div>
+                            </div>
+
+                            <div className="field">
+                                <span className="label">Capital Role</span>
+                                <div className="chip-row">
+                                    {Object.values(GROUP_ROLES).map((r) => (
+                                        <button
+                                            key={r.id}
+                                            type="button"
+                                            className="chip"
+                                            aria-pressed={form.role === r.id}
+                                            onClick={() => set('role')(r.id)}
+                                        >
+                                            {r.emoji} {r.short}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+
+                            <div className="field">
+                                <span className="label">Accent Color</span>
+                                <div style={{ display: 'flex', gap: 8 }}>
+                                    {GROUP_COLORS.map((c) => (
+                                        <button
+                                            key={c}
+                                            type="button"
+                                            aria-label={`Color ${c}`}
+                                            onClick={() => set('color')(c)}
+                                            style={{
+                                                width: 28,
+                                                height: 28,
+                                                borderRadius: 99,
+                                                background: c,
+                                                border: form.color === c ? '3px solid #ffffff' : '2px solid transparent',
+                                            }}
+                                        />
+                                    ))}
+                                </div>
+                            </div>
+
+                            <div className="field">
+                                <label htmlFor="ed-grp-desc">Description (optional)</label>
+                                <input id="ed-grp-desc" className="input" value={form.description ?? ''} onChange={set('description')} placeholder="e.g. Long-term ETFs & interest deposits" />
                             </div>
                         </>
                     )}

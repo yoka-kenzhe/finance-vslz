@@ -241,6 +241,7 @@ export default function App() {
                                 onOpenImport={openImport}
                                 onSyncIbkr={handleSyncIbkr}
                                 ibkrSyncing={ibkrSyncing}
+                                update={update}
                             />
                         </motion.div>
                     )}

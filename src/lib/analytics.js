@@ -432,3 +432,105 @@ export function buildYearForecast(
         months,
     };
 }
+
+/**
+ * Reorder an account inside a group or move it into another group.
+ * Mutates `draft.accounts` in-place cleanly with normalized 0..N-1 `order` values.
+ */
+export function reorderAccount(draft, draggedId, targetGroupId, beforeAccountId = null) {
+    const accounts = draft.accounts || [];
+    const dragged = accounts.find((a) => a.id === draggedId && !a.archived);
+    if (!dragged || !targetGroupId) return false;
+    if (draggedId === beforeAccountId) return false;
+
+    const prevGroupId = dragged.groupId;
+    dragged.groupId = targetGroupId;
+
+    // Sort target group siblings (excluding dragged)
+    const targetList = accounts
+        .filter((a) => !a.archived && a.groupId === targetGroupId && a.id !== draggedId)
+        .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+
+    let insertIdx = targetList.length;
+    if (beforeAccountId) {
+        const foundIdx = targetList.findIndex((a) => a.id === beforeAccountId);
+        if (foundIdx !== -1) insertIdx = foundIdx;
+    }
+    targetList.splice(insertIdx, 0, dragged);
+    targetList.forEach((a, i) => {
+        a.order = i;
+    });
+
+    // Re-index previous group if moved across groups
+    if (prevGroupId && prevGroupId !== targetGroupId) {
+        accounts
+            .filter((a) => !a.archived && a.groupId === prevGroupId)
+            .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+            .forEach((a, i) => {
+                a.order = i;
+            });
+    }
+    return true;
+}
+
+/** Move a custom account group up (-1) or down (+1). */
+export function moveGroupOrder(draft, groupId, delta) {
+    const groups = draft.accountGroups || [];
+    const idx = groups.findIndex((g) => g.id === groupId);
+    const nextIdx = idx + delta;
+    if (idx === -1 || nextIdx < 0 || nextIdx >= groups.length) return false;
+    const [item] = groups.splice(idx, 1);
+    groups.splice(nextIdx, 0, item);
+    return true;
+}
+
+/** Determine whether an account counts as "Working" (earning return) vs "Lying Idle". */
+export function isAccountWorking(account, groupMap) {
+    if (account.yieldMode === 'working') return true;
+    if (account.yieldMode === 'idle') return false;
+    if (Number(account.apy) > 0) return true;
+    const grp = groupMap.get(account.groupId);
+    return grp?.role === 'working';
+}
+
+/** Capital-efficiency summary: Money Working (earning interest/returns) vs. Lying Idle. */
+export function summarizeWorkingVsIdle(accounts = [], accountGroups = []) {
+    const groupMap = new Map(accountGroups.map((g) => [g.id, g]));
+    const workingAccounts = [];
+    const idleAccounts = [];
+
+    for (const acc of accounts) {
+        const apy = Math.max(Number(acc.apy) || 0, 0);
+        const estAnnualPLN = (Math.max(acc.pln, 0) * apy) / 100;
+        const enriched = { ...acc, apy, estAnnualPLN };
+        if (isAccountWorking(acc, groupMap)) {
+            workingAccounts.push(enriched);
+        } else {
+            idleAccounts.push(enriched);
+        }
+    }
+
+    workingAccounts.sort((a, b) => b.pln - a.pln);
+    idleAccounts.sort((a, b) => b.pln - a.pln);
+
+    const workingPLN = workingAccounts.reduce((s, a) => s + Math.max(a.pln, 0), 0);
+    const idlePLN = idleAccounts.reduce((s, a) => s + Math.max(a.pln, 0), 0);
+    const totalPLN = workingPLN + idlePLN || 1;
+
+    const estAnnualReturnPLN = workingAccounts.reduce((s, a) => s + a.estAnnualPLN, 0);
+    const weightedApy = workingPLN > 0 ? (estAnnualReturnPLN / workingPLN) * 100 : 0;
+
+    return {
+        workingAccounts,
+        idleAccounts,
+        workingPLN: Math.round(workingPLN),
+        idlePLN: Math.round(idlePLN),
+        workingPct: Math.round((workingPLN / totalPLN) * 100),
+        idlePct: Math.round((idlePLN / totalPLN) * 100),
+        estAnnualReturnPLN: Math.round(estAnnualReturnPLN),
+        estMonthlyReturnPLN: Math.round(estAnnualReturnPLN / 12),
+        weightedApy: Math.round(weightedApy * 10) / 10,
+        // Opportunity cost benchmark: deploying 60% of idle cash at 6% APY
+        idleOpportunity6PctPLN: Math.round(idlePLN * 0.6 * 0.06),
+    };
+}
