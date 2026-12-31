@@ -14,6 +14,7 @@ import ActivityView from './components/ActivityView';
 import AccountsView from './components/AccountsView';
 import InsightsView from './components/InsightsView';
 import PlanView from './components/PlanView';
+import UsView from './components/UsView';
 import QuickLogSheet from './components/QuickLogSheet';
 import ImportSheet from './components/ImportSheet';
 import EditSheet from './components/EditSheet';
@@ -195,6 +196,25 @@ export default function App() {
                                 onOpenQuickLog={openQuickLog}
                                 onOpenImport={openImport}
                                 onOpenTriage={() => setTriageOpen(true)}
+                                onEdit={setEditTarget}
+                                update={update}
+                            />
+                        </motion.div>
+                    )}
+
+                    {activeView === 'us' && (
+                        <motion.div
+                            key="us"
+                            initial={{ opacity: 0, y: 8 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: -6 }}
+                            transition={{ duration: 0.16 }}
+                            style={{ display: 'flex', flexDirection: 'column', gap: 20 }}
+                        >
+                            <UsView
+                                data={data}
+                                rates={rates}
+                                displayCurrency={displayCurrency}
                                 onEdit={setEditTarget}
                                 update={update}
                             />

@@ -153,6 +153,50 @@ export const DEFAULT_PAYCHECK_STEPS = [
     { id: 'pc_ibkr', title: 'Wire Surplus to Shared IBKR', sub: 'Convert PLN → USD & invest (logged as Internal Transfer)', amountPLN: 14000, kind: 'invest' },
 ];
 
+export const DEFAULT_PROFILES = [
+    {
+        id: 'yernar',
+        name: 'Yernar',
+        avatar: 'man',
+        accent: '#34d399',
+        incomeStreams: [
+            { id: 'inc_y_netflix', label: 'Netflix', kind: 'salary', amount: 40000, currency: 'PLN', hoursPerWeek: 50, note: 'Full-time engineering' },
+            { id: 'inc_y_mentor', label: 'Mentorship', kind: 'hourly', amount: 100, currency: 'USD', hoursPerMonth: 4, note: '1-on-1 sessions' },
+        ],
+        recurringExpenses: [
+            { id: 'rec_y_gym', label: 'Gym & Fitness', emoji: '🏋️', amount: 280, currency: 'PLN', frequency: 'monthly' },
+            { id: 'rec_y_hair', label: 'Barber & Care', emoji: '✂️', amount: 160, currency: 'PLN', frequency: 'monthly' },
+            { id: 'rec_y_tools', label: 'AI & Dev Tools', emoji: '💻', amount: 40, currency: 'USD', frequency: 'monthly' },
+        ],
+        timeBlocks: [
+            { id: 'tb_y_sleep', label: 'Sleep', emoji: '😴', hoursPerWeek: 54, color: '#6366f1' },
+            { id: 'tb_y_gym', label: 'Gym & Health', emoji: '🏋️', hoursPerWeek: 6, color: '#22d3ee' },
+            { id: 'tb_y_rest', label: 'Rest & Recharge', emoji: '🛋️', hoursPerWeek: 12, color: '#a78bfa' },
+            { id: 'tb_y_family', label: 'Family & Couple Time', emoji: '❤️', hoursPerWeek: 20, color: '#fb7185' },
+        ],
+    },
+    {
+        id: 'ayazhan',
+        name: 'Ayazhan',
+        avatar: 'woman',
+        accent: '#c084fc',
+        incomeStreams: [
+            { id: 'inc_a_main', label: 'Main Role', kind: 'salary', amount: 18000, currency: 'PLN', hoursPerWeek: 40, note: 'Tap to customize' },
+        ],
+        recurringExpenses: [
+            { id: 'rec_a_pilates', label: 'Pilates & Wellness', emoji: '🧘', amount: 450, currency: 'PLN', frequency: 'monthly' },
+            { id: 'rec_a_care', label: 'Beauty & Self-Care', emoji: '✨', amount: 650, currency: 'PLN', frequency: 'monthly' },
+            { id: 'rec_a_subs', label: 'Apps & Learning', emoji: '📚', amount: 120, currency: 'PLN', frequency: 'monthly' },
+        ],
+        timeBlocks: [
+            { id: 'tb_a_sleep', label: 'Sleep', emoji: '😴', hoursPerWeek: 56, color: '#6366f1' },
+            { id: 'tb_a_gym', label: 'Movement & Health', emoji: '🧘', hoursPerWeek: 5, color: '#22d3ee' },
+            { id: 'tb_a_rest', label: 'Rest & Self-Time', emoji: '☕', hoursPerWeek: 14, color: '#a78bfa' },
+            { id: 'tb_a_family', label: 'Family & Couple Time', emoji: '❤️', hoursPerWeek: 20, color: '#fb7185' },
+        ],
+    },
+];
+
 /** Guess institution code from an account name (useful during v2->v3 migration). */
 export function inferInstitution(name = '') {
     const n = name.toLowerCase();
@@ -243,6 +287,7 @@ export function seedDataV3() {
         ],
         paycheckTemplate: DEFAULT_PAYCHECK_STEPS.map((s) => ({ ...s })),
         paycheckProgress: {},
+        profiles: structuredClone(DEFAULT_PROFILES),
     };
 }
 
@@ -310,6 +355,15 @@ export function migrateToV3(raw, rates = FALLBACK_RATES) {
                 ? raw.paycheckTemplate
                 : base.paycheckTemplate,
             paycheckProgress: raw.paycheckProgress || {},
+            profiles:
+                Array.isArray(raw.profiles) && raw.profiles.length > 0
+                    ? raw.profiles.map((p) => ({
+                          incomeStreams: [],
+                          recurringExpenses: [],
+                          timeBlocks: [],
+                          ...p,
+                      }))
+                    : base.profiles,
         };
     }
 

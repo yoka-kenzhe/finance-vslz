@@ -534,3 +534,134 @@ export function summarizeWorkingVsIdle(accounts = [], accountGroups = []) {
         idleOpportunity6PctPLN: Math.round(idlePLN * 0.6 * 0.06),
     };
 }
+
+export const WEEKS_PER_MONTH = 4.3333;
+export const HOURS_PER_WEEK = 168;
+
+/** Convert a recurring expense (monthly / weekly / annual) to its monthly PLN equivalent. */
+export function recurringToMonthlyPLN(item, rates = FALLBACK_RATES) {
+    const basePLN = toPLN(Math.max(Number(item?.amount) || 0, 0), item?.currency || 'PLN', rates);
+    if (item?.frequency === 'weekly') return basePLN * WEEKS_PER_MONTH;
+    if (item?.frequency === 'annual') return basePLN / 12;
+    return basePLN;
+}
+
+/**
+ * Evaluate a personal profile (Yernar or Ayazhan):
+ * - Income streams (fixed salary + hourly side gigs)
+ * - Effective hourly worth (base job rate vs blended rate vs net after personal recurring)
+ * - Personal recurring expenses + time-cost in work hours
+ * - 168-hour weekly time budget & remaining free hours
+ */
+export function evaluateProfile(profile, rates = FALLBACK_RATES) {
+    if (!profile) return null;
+
+    let salaryIncomePLN = 0;
+    let salaryHoursPerMonth = 0;
+    let sideIncomePLN = 0;
+    let sideHoursPerMonth = 0;
+
+    const streams = (profile.incomeStreams || []).map((s) => {
+        const amt = Math.max(Number(s.amount) || 0, 0);
+        if (s.kind === 'hourly') {
+            const hrsMo = Math.max(Number(s.hoursPerMonth) || 0, 0);
+            const ratePLN = toPLN(amt, s.currency || 'PLN', rates);
+            const monthlyPLN = ratePLN * hrsMo;
+            sideIncomePLN += monthlyPLN;
+            sideHoursPerMonth += hrsMo;
+            return {
+                ...s,
+                monthlyPLN: Math.round(monthlyPLN),
+                hoursPerWeekCalc: hrsMo / WEEKS_PER_MONTH,
+                hoursPerMonthCalc: hrsMo,
+                hourlyRatePLN: Math.round(ratePLN),
+            };
+        }
+        // Fixed monthly salary
+        const hrsWk = Math.max(Number(s.hoursPerWeek) || 0, 0);
+        const hrsMo = hrsWk * WEEKS_PER_MONTH;
+        const monthlyPLN = toPLN(amt, s.currency || 'PLN', rates);
+        const ratePLN = hrsMo > 0 ? monthlyPLN / hrsMo : 0;
+        salaryIncomePLN += monthlyPLN;
+        salaryHoursPerMonth += hrsMo;
+        return {
+            ...s,
+            monthlyPLN: Math.round(monthlyPLN),
+            hoursPerWeekCalc: hrsWk,
+            hoursPerMonthCalc: hrsMo,
+            hourlyRatePLN: Math.round(ratePLN),
+        };
+    });
+
+    const totalIncomePLN = salaryIncomePLN + sideIncomePLN;
+    const totalWorkHoursPerMonth = salaryHoursPerMonth + sideHoursPerMonth;
+    const totalWorkHoursPerWeek = totalWorkHoursPerMonth / WEEKS_PER_MONTH;
+
+    const baseHourlyPLN = salaryHoursPerMonth > 0 ? salaryIncomePLN / salaryHoursPerMonth : 0;
+    const blendedHourlyPLN = totalWorkHoursPerMonth > 0 ? totalIncomePLN / totalWorkHoursPerMonth : 0;
+
+    const recurring = (profile.recurringExpenses || []).map((r) => {
+        const monthlyPLN = recurringToMonthlyPLN(r, rates);
+        const workHoursCost = blendedHourlyPLN > 0 ? monthlyPLN / blendedHourlyPLN : 0;
+        return {
+            ...r,
+            monthlyPLN: Math.round(monthlyPLN),
+            workHoursCost: Math.round(workHoursCost * 10) / 10,
+        };
+    });
+
+    const totalRecurringPLN = recurring.reduce((sum, r) => sum + r.monthlyPLN, 0);
+    const netContributionPLN = totalIncomePLN - totalRecurringPLN;
+    const netHourlyPLN = totalWorkHoursPerMonth > 0 ? netContributionPLN / totalWorkHoursPerMonth : 0;
+
+    const blocks = (profile.timeBlocks || []).map((b) => ({
+        ...b,
+        hoursPerWeek: Math.max(Number(b.hoursPerWeek) || 0, 0),
+    }));
+    const nonWorkAllocatedPerWeek = blocks.reduce((sum, b) => sum + b.hoursPerWeek, 0);
+    const allocatedHoursPerWeek = totalWorkHoursPerWeek + nonWorkAllocatedPerWeek;
+    const freeHoursPerWeek = HOURS_PER_WEEK - allocatedHoursPerWeek;
+    const freeHoursPerDay = freeHoursPerWeek / 7;
+
+    const timeStatus = freeHoursPerWeek < 0 ? 'burnout' : freeHoursPerWeek < 10 ? 'tight' : 'healthy';
+
+    return {
+        ...profile,
+        streams,
+        recurring,
+        blocks,
+        salaryIncomePLN: Math.round(salaryIncomePLN),
+        sideIncomePLN: Math.round(sideIncomePLN),
+        totalIncomePLN: Math.round(totalIncomePLN),
+        totalRecurringPLN: Math.round(totalRecurringPLN),
+        netContributionPLN: Math.round(netContributionPLN),
+        totalWorkHoursPerWeek: Math.round(totalWorkHoursPerWeek * 10) / 10,
+        totalWorkHoursPerMonth: Math.round(totalWorkHoursPerMonth * 10) / 10,
+        baseHourlyPLN: Math.round(baseHourlyPLN),
+        blendedHourlyPLN: Math.round(blendedHourlyPLN),
+        netHourlyPLN: Math.round(netHourlyPLN),
+        allocatedHoursPerWeek: Math.round(allocatedHoursPerWeek * 10) / 10,
+        freeHoursPerWeek: Math.round(freeHoursPerWeek * 10) / 10,
+        freeHoursPerDay: Math.round(freeHoursPerDay * 10) / 10,
+        timeStatus,
+    };
+}
+
+/** Household combined metrics across all profiles (Yernar + Ayazhan). */
+export function evaluateCouple(profiles = [], rates = FALLBACK_RATES) {
+    const evaluated = profiles.map((p) => evaluateProfile(p, rates)).filter(Boolean);
+    const combinedIncomePLN = evaluated.reduce((s, p) => s + p.totalIncomePLN, 0);
+    const combinedRecurringPLN = evaluated.reduce((s, p) => s + p.totalRecurringPLN, 0);
+    const combinedWorkHoursMo = evaluated.reduce((s, p) => s + p.totalWorkHoursPerMonth, 0);
+    const combinedHourlyPLN = combinedWorkHoursMo > 0 ? Math.round(combinedIncomePLN / combinedWorkHoursMo) : 0;
+    const totalFreeHoursWk = Math.round(evaluated.reduce((s, p) => s + Math.max(p.freeHoursPerWeek, 0), 0) * 10) / 10;
+
+    return {
+        profiles: evaluated,
+        combinedIncomePLN,
+        combinedRecurringPLN,
+        combinedNetPLN: combinedIncomePLN - combinedRecurringPLN,
+        combinedHourlyPLN,
+        totalFreeHoursWk,
+    };
+}

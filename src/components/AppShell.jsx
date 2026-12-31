@@ -5,6 +5,7 @@ import {
     Landmark,
     BarChart3,
     CalendarRange,
+    Users,
     Plus,
     Upload,
     Settings,
@@ -17,6 +18,7 @@ import { INSTITUTIONS, monthLabel } from '../lib/schema';
 const NAV_ITEMS = [
     { id: 'home', label: 'Today', Icon: Home },
     { id: 'accounts', label: 'Accounts', Icon: Landmark },
+    { id: 'us', label: 'Us', Icon: Users },
     { id: 'activity', label: 'Activity', Icon: CreditCard },
     { id: 'insights', label: 'Insights', Icon: BarChart3 },
     { id: 'plan', label: 'Plan 2027', Icon: CalendarRange },
@@ -236,11 +238,11 @@ export default function AppShell({
                 <button
                     type="button"
                     className="dock-btn"
-                    aria-current={activeView === 'activity' ? 'page' : undefined}
-                    onClick={() => onChangeView('activity')}
+                    aria-current={activeView === 'us' ? 'page' : undefined}
+                    onClick={() => onChangeView('us')}
                 >
-                    <CreditCard size={20} />
-                    <span>Activity{inboxCount > 0 ? ` (${inboxCount})` : ''}</span>
+                    <Users size={20} />
+                    <span>Us</span>
                 </button>
                 <button
                     type="button"

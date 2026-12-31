@@ -3,7 +3,17 @@ import { convert, toPLN, fromPLN, formatMoney, FALLBACK_RATES } from '../../curr
 import { migrateToV3, seedDataV3, normalizeTransaction } from '../schema';
 import { parseAmount, parseDate, parseTabularRows, parseStatementPdfText } from '../importers';
 import { prepareImportBatch, categorizeTransaction, findSimilarPending, suggestCategoryFromHistory } from '../categorizer';
-import { summarizeMonth, buildYearForecast, accountsWithBalances, reorderAccount, moveGroupOrder, summarizeWorkingVsIdle } from '../analytics';
+import {
+    summarizeMonth,
+    buildYearForecast,
+    accountsWithBalances,
+    reorderAccount,
+    moveGroupOrder,
+    summarizeWorkingVsIdle,
+    evaluateProfile,
+    evaluateCouple,
+    recurringToMonthlyPLN,
+} from '../analytics';
 
 describe('Currency service', () => {
     it('converts between PLN, USD, KZT, and EUR accurately', () => {
@@ -265,5 +275,67 @@ describe('Account groups, drag reorder, and Working vs Idle capital efficiency',
         expect(eff.estAnnualReturnPLN).toBeGreaterThan(0);
         expect(eff.weightedApy).toBeGreaterThan(0);
         expect(eff.idleOpportunity6PctPLN).toBeGreaterThan(0);
+    });
+});
+
+describe('Personal evaluations (Us tab: income, hourly worth, recurring, 168h budget)', () => {
+    it('computes blended hourly worth from fixed salary + hourly mentorship and time-cost per expense', () => {
+        const rates = { USD: 1, PLN: 4.0, KZT: 500, EUR: 0.9 };
+        const yernar = {
+            id: 'yernar',
+            name: 'Yernar',
+            incomeStreams: [
+                { id: 's1', label: 'Netflix', kind: 'salary', amount: 40000, currency: 'PLN', hoursPerWeek: 50 },
+                { id: 's2', label: 'Mentorship', kind: 'hourly', amount: 100, currency: 'USD', hoursPerMonth: 4 },
+            ],
+            recurringExpenses: [
+                { id: 'r1', label: 'Gym', amount: 280, currency: 'PLN', frequency: 'monthly' },
+                { id: 'r2', label: 'Annual Club', amount: 2400, currency: 'PLN', frequency: 'annual' },
+            ],
+            timeBlocks: [
+                { id: 't1', label: 'Sleep', hoursPerWeek: 56 },
+                { id: 't2', label: 'Gym', hoursPerWeek: 6 },
+                { id: 't3', label: 'Rest', hoursPerWeek: 12 },
+                { id: 't4', label: 'Family', hoursPerWeek: 20 },
+            ],
+        };
+
+        expect(recurringToMonthlyPLN(yernar.recurringExpenses[1], rates)).toBeCloseTo(200, 1);
+        const ev = evaluateProfile(yernar, rates);
+
+        // 40,000 + (100 * 4 * 4.0) = 41,600 PLN/mo
+        expect(ev.totalIncomePLN).toBe(41600);
+        expect(ev.sideIncomePLN).toBe(1600);
+        // Base Netflix rate ~ 40,000 / (50 * 4.3333) = ~185 PLN/hr; blended slightly higher due to 400 PLN/hr mentorship
+        expect(ev.baseHourlyPLN).toBeGreaterThan(180);
+        expect(ev.blendedHourlyPLN).toBeGreaterThan(ev.baseHourlyPLN);
+        expect(ev.totalRecurringPLN).toBe(480);
+        expect(ev.recurring[0].workHoursCost).toBeGreaterThan(1);
+        // 168 - (50 + 4/4.3333 + 56 + 6 + 12 + 20) = ~23.1h free
+        expect(ev.freeHoursPerWeek).toBeGreaterThan(20);
+        expect(ev.timeStatus).toBe('healthy');
+    });
+
+    it('detects burnout when weekly allocated hours exceed 168 and aggregates couple totals', () => {
+        const doc = seedDataV3();
+        const couple = evaluateCouple(doc.profiles, FALLBACK_RATES);
+        expect(couple.profiles).toHaveLength(2);
+        expect(couple.combinedIncomePLN).toBeGreaterThan(50000);
+        expect(couple.combinedHourlyPLN).toBeGreaterThan(100);
+
+        const overworked = evaluateProfile(
+            {
+                id: 'burn',
+                incomeStreams: [{ id: 's', kind: 'salary', amount: 10000, currency: 'PLN', hoursPerWeek: 80 }],
+                recurringExpenses: [],
+                timeBlocks: [
+                    { id: 't1', label: 'Sleep', hoursPerWeek: 56 },
+                    { id: 't2', label: 'Family', hoursPerWeek: 40 },
+                ],
+            },
+            FALLBACK_RATES
+        );
+        expect(overworked.freeHoursPerWeek).toBeLessThan(0);
+        expect(overworked.timeStatus).toBe('burnout');
     });
 });

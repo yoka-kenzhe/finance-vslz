@@ -18,6 +18,8 @@ import { latestEntry } from '../lib/analytics';
 const TITLES = {
     account: ['New Account', 'Edit Account'],
     group: ['New Account Group', 'Edit Group'],
+    incomeStream: ['New Income Stream', 'Edit Income Stream'],
+    personalRecurring: ['New Personal Expense', 'Edit Personal Expense'],
     category: ['New Budget Envelope', 'Edit Envelope'],
     planned: ['New Planned Cost', 'Edit Planned Cost'],
     transaction: ['New Transaction', 'Edit Transaction'],
@@ -57,6 +59,30 @@ function initialForm(target, data) {
             role: g?.role ?? 'working',
             color: g?.color ?? '#34d399',
             description: g?.description ?? '',
+        };
+    }
+    if (kind === 'incomeStream') {
+        const prof = (data.profiles || []).find((p) => p.id === target.profileId);
+        const s = (prof?.incomeStreams || []).find((x) => x.id === id);
+        return {
+            label: s?.label ?? '',
+            streamKind: s?.kind ?? 'salary',
+            amount: s ? String(s.amount) : '',
+            currency: s?.currency ?? 'PLN',
+            hoursPerWeek: s?.hoursPerWeek ? String(s.hoursPerWeek) : '40',
+            hoursPerMonth: s?.hoursPerMonth ? String(s.hoursPerMonth) : '4',
+            note: s?.note ?? '',
+        };
+    }
+    if (kind === 'personalRecurring') {
+        const prof = (data.profiles || []).find((p) => p.id === target.profileId);
+        const r = (prof?.recurringExpenses || []).find((x) => x.id === id);
+        return {
+            emoji: r?.emoji ?? '✨',
+            label: r?.label ?? '',
+            amount: r ? String(r.amount) : '',
+            currency: r?.currency ?? 'PLN',
+            frequency: r?.frequency ?? 'monthly',
         };
     }
     if (kind === 'category') {
@@ -200,6 +226,51 @@ export default function EditSheet({ target, onClose, data, rates, update }) {
                 },
                 isNew ? `Created group "${name}"` : `Saved group "${name}"`
             );
+        } else if (kind === 'incomeStream') {
+            const label = form.label.trim();
+            const isHourly = form.streamKind === 'hourly';
+            update(
+                (draft) => {
+                    const prof = (draft.profiles || []).find((p) => p.id === target.profileId);
+                    if (!prof) return;
+                    let s = prof.incomeStreams.find((x) => x.id === id);
+                    if (!s) {
+                        s = { id: `inc_${uid()}` };
+                        prof.incomeStreams.push(s);
+                    }
+                    Object.assign(s, {
+                        label,
+                        kind: isHourly ? 'hourly' : 'salary',
+                        amount: Math.max(toNum(form.amount) || 0, 0),
+                        currency: form.currency || 'PLN',
+                        hoursPerWeek: isHourly ? undefined : Math.max(toNum(form.hoursPerWeek) || 0, 0),
+                        hoursPerMonth: isHourly ? Math.max(toNum(form.hoursPerMonth) || 0, 0) : undefined,
+                        note: form.note.trim(),
+                    });
+                },
+                isNew ? `Added "${label}"` : `Saved "${label}"`
+            );
+        } else if (kind === 'personalRecurring') {
+            const label = form.label.trim();
+            update(
+                (draft) => {
+                    const prof = (draft.profiles || []).find((p) => p.id === target.profileId);
+                    if (!prof) return;
+                    let r = prof.recurringExpenses.find((x) => x.id === id);
+                    if (!r) {
+                        r = { id: `rec_${uid()}` };
+                        prof.recurringExpenses.push(r);
+                    }
+                    Object.assign(r, {
+                        emoji: form.emoji.trim() || '💸',
+                        label,
+                        amount: Math.max(toNum(form.amount) || 0, 0),
+                        currency: form.currency || 'PLN',
+                        frequency: form.frequency || 'monthly',
+                    });
+                },
+                isNew ? `Added "${label}"` : `Saved "${label}"`
+            );
         } else if (kind === 'category') {
             const label = form.label.trim();
             update(
@@ -287,6 +358,16 @@ export default function EditSheet({ target, onClose, data, rates, update }) {
                     if (acc.groupId === id) acc.groupId = fallbackId;
                 }
             }, `Deleted group "${name}"`);
+        } else if (kind === 'incomeStream') {
+            update((draft) => {
+                const prof = (draft.profiles || []).find((p) => p.id === target.profileId);
+                if (prof) prof.incomeStreams = prof.incomeStreams.filter((x) => x.id !== id);
+            }, 'Deleted income stream');
+        } else if (kind === 'personalRecurring') {
+            update((draft) => {
+                const prof = (draft.profiles || []).find((p) => p.id === target.profileId);
+                if (prof) prof.recurringExpenses = prof.recurringExpenses.filter((x) => x.id !== id);
+            }, 'Deleted recurring expense');
         } else if (kind === 'category') {
             const label = data.categories.find((c) => c.id === id)?.label;
             update((draft) => {
@@ -312,6 +393,10 @@ export default function EditSheet({ target, onClose, data, rates, update }) {
             ? Boolean(form.name?.trim())
             : kind === 'group'
             ? Boolean(form.name?.trim())
+            : kind === 'incomeStream'
+            ? Boolean(form.label?.trim() && toNum(form.amount) > 0)
+            : kind === 'personalRecurring'
+            ? Boolean(form.label?.trim() && toNum(form.amount) > 0)
             : kind === 'category'
             ? Boolean(form.label?.trim())
             : kind === 'planned'
@@ -450,6 +535,96 @@ export default function EditSheet({ target, onClose, data, rates, update }) {
                             <div className="field">
                                 <label htmlFor="ed-grp-desc">Description (optional)</label>
                                 <input id="ed-grp-desc" className="input" value={form.description ?? ''} onChange={set('description')} placeholder="e.g. Long-term ETFs & interest deposits" />
+                            </div>
+                        </>
+                    )}
+
+                    {kind === 'incomeStream' && (
+                        <>
+                            <div className="field">
+                                <span className="label">Income Type</span>
+                                <div className="segmented" style={{ width: '100%' }}>
+                                    <button type="button" style={{ flex: 1 }} aria-pressed={form.streamKind !== 'hourly'} onClick={() => set('streamKind')('salary')}>
+                                        💼 Monthly Salary
+                                    </button>
+                                    <button type="button" style={{ flex: 1 }} aria-pressed={form.streamKind === 'hourly'} onClick={() => set('streamKind')('hourly')}>
+                                        ⚡ Hourly / Side Gig
+                                    </button>
+                                </div>
+                            </div>
+                            <div className="field">
+                                <label htmlFor="ed-inc-label">Name</label>
+                                <input id="ed-inc-label" className="input" autoFocus={isNew} value={form.label ?? ''} onChange={set('label')} placeholder="e.g. Netflix, Mentorship, Consulting" />
+                            </div>
+                            <div className="field-row">
+                                <div className="field">
+                                    <label htmlFor="ed-inc-amt">{form.streamKind === 'hourly' ? 'Rate per hour' : 'Monthly pay'}</label>
+                                    <input id="ed-inc-amt" className="input num" inputMode="decimal" value={form.amount ?? ''} onChange={set('amount')} placeholder="0" />
+                                </div>
+                                <div className="field">
+                                    <label htmlFor="ed-inc-cur">Currency</label>
+                                    <select id="ed-inc-cur" className="select" value={form.currency ?? 'PLN'} onChange={set('currency')}>
+                                        {CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                                    </select>
+                                </div>
+                            </div>
+                            <div className="field-row">
+                                {form.streamKind === 'hourly' ? (
+                                    <div className="field">
+                                        <label htmlFor="ed-inc-hmo">Avg hours / month</label>
+                                        <input id="ed-inc-hmo" className="input num" inputMode="decimal" value={form.hoursPerMonth ?? ''} onChange={set('hoursPerMonth')} placeholder="e.g. 4" />
+                                    </div>
+                                ) : (
+                                    <div className="field">
+                                        <label htmlFor="ed-inc-hwk">Hours / week</label>
+                                        <input id="ed-inc-hwk" className="input num" inputMode="decimal" value={form.hoursPerWeek ?? ''} onChange={set('hoursPerWeek')} placeholder="e.g. 50" />
+                                    </div>
+                                )}
+                                <div className="field">
+                                    <label htmlFor="ed-inc-note">Note (optional)</label>
+                                    <input id="ed-inc-note" className="input" value={form.note ?? ''} onChange={set('note')} placeholder="e.g. Net / after tax" />
+                                </div>
+                            </div>
+                        </>
+                    )}
+
+                    {kind === 'personalRecurring' && (
+                        <>
+                            <div style={{ display: 'grid', gridTemplateColumns: '68px 1fr', gap: 10 }}>
+                                <div className="field">
+                                    <label htmlFor="ed-pr-emoji">Emoji</label>
+                                    <input id="ed-pr-emoji" className="input" style={{ textAlign: 'center' }} maxLength={4} value={form.emoji ?? ''} onChange={set('emoji')} />
+                                </div>
+                                <div className="field">
+                                    <label htmlFor="ed-pr-label">Expense Name</label>
+                                    <input id="ed-pr-label" className="input" autoFocus={isNew} value={form.label ?? ''} onChange={set('label')} placeholder="e.g. Gym, Barber, Pilates, Therapy…" />
+                                </div>
+                            </div>
+                            <div className="field-row">
+                                <div className="field">
+                                    <label htmlFor="ed-pr-amt">Amount</label>
+                                    <input id="ed-pr-amt" className="input num" inputMode="decimal" value={form.amount ?? ''} onChange={set('amount')} placeholder="0" />
+                                </div>
+                                <div className="field">
+                                    <label htmlFor="ed-pr-cur">Currency</label>
+                                    <select id="ed-pr-cur" className="select" value={form.currency ?? 'PLN'} onChange={set('currency')}>
+                                        {CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                                    </select>
+                                </div>
+                            </div>
+                            <div className="field">
+                                <span className="label">Frequency</span>
+                                <div className="segmented" style={{ width: '100%' }}>
+                                    {[
+                                        { id: 'monthly', label: 'Monthly' },
+                                        { id: 'weekly', label: 'Weekly' },
+                                        { id: 'annual', label: 'Annual' },
+                                    ].map((f) => (
+                                        <button key={f.id} type="button" style={{ flex: 1 }} aria-pressed={form.frequency === f.id} onClick={() => set('frequency')(f.id)}>
+                                            {f.label}
+                                        </button>
+                                    ))}
+                                </div>
                             </div>
                         </>
                     )}
