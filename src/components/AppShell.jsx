@@ -147,25 +147,35 @@ export default function AppShell({
                 <header className="topbar-wrap">
                     <div className="topbar-inner">
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                            <div className="month-nav" role="group" aria-label="Select month">
-                                <button
-                                    type="button"
-                                    className="month-nav-btn"
-                                    aria-label="Previous month"
-                                    onClick={() => onShiftMonth(-1)}
-                                >
-                                    <ChevronLeft size={16} />
-                                </button>
-                                <span className="month-nav-label num">{monthLabel(selectedMonth)}</span>
-                                <button
-                                    type="button"
-                                    className="month-nav-btn"
-                                    aria-label="Next month"
-                                    onClick={() => onShiftMonth(1)}
-                                >
-                                    <ChevronRight size={16} />
-                                </button>
-                            </div>
+                            {activeView === 'us' || activeView === 'accounts' || activeView === 'plan' ? (
+                                <span className="pill" style={{ fontSize: '0.8rem' }}>
+                                    {activeView === 'us'
+                                        ? 'Monthly & Weekly Baseline'
+                                        : activeView === 'accounts'
+                                        ? 'Live Balances & Capital'
+                                        : '2027 Financial Roadmap'}
+                                </span>
+                            ) : (
+                                <div className="month-nav" role="group" aria-label="Select month">
+                                    <button
+                                        type="button"
+                                        className="month-nav-btn"
+                                        aria-label="Previous month"
+                                        onClick={() => onShiftMonth(-1)}
+                                    >
+                                        <ChevronLeft size={16} />
+                                    </button>
+                                    <span className="month-nav-label num">{monthLabel(selectedMonth)}</span>
+                                    <button
+                                        type="button"
+                                        className="month-nav-btn"
+                                        aria-label="Next month"
+                                        onClick={() => onShiftMonth(1)}
+                                    >
+                                        <ChevronRight size={16} />
+                                    </button>
+                                </div>
+                            )}
                         </div>
 
                         <div className="topbar-right">

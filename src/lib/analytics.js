@@ -58,6 +58,13 @@ export function summarizeMonth(data, rates = FALLBACK_RATES, targetMonth = month
     const accounts = accountsWithBalances(data, rates, now);
     const totalNetWorthPLN = accounts.reduce((s, a) => s + a.pln, 0);
     const liquidNetWorthPLN = accounts.filter((a) => a.liquid).reduce((s, a) => s + a.pln, 0);
+    // True Bank Cash: everyday + savings + physical cash ONLY (excludes volatile stocks/IBKR/crypto!)
+    const trueCashPLN = accounts
+        .filter((a) => ['everyday', 'savings', 'cash'].includes(a.type))
+        .reduce((s, a) => s + Math.max(a.pln, 0), 0);
+    const emergencyReservePLN = accounts
+        .filter((a) => ['savings', 'cash'].includes(a.type))
+        .reduce((s, a) => s + Math.max(a.pln, 0), 0);
     const totalNetWorthUSD = accounts.reduce((s, a) => s + a.usd, 0);
     const liquidNetWorthUSD = accounts.filter((a) => a.liquid).reduce((s, a) => s + a.usd, 0);
 
@@ -165,6 +172,8 @@ export function summarizeMonth(data, rates = FALLBACK_RATES, targetMonth = month
         accounts,
         totalNetWorthPLN,
         liquidNetWorthPLN,
+        trueCashPLN: Math.round(trueCashPLN),
+        emergencyReservePLN: Math.round(emergencyReservePLN),
         totalNetWorthUSD,
         liquidNetWorthUSD,
         goalUSD,
@@ -366,7 +375,16 @@ export function buildYearForecast(
         .filter((a) => a.type === 'investments' || a.institution === 'ibkr')
         .reduce((s, a) => s + a.pln, 0);
 
-    const baseIncomePLN = Number(data.settings?.expectedIncomePLN) || 34500;
+    // Auto-derive live net household income from Us profiles if present (keeps Plan 2027 automatically in sync!)
+    let derivedProfileIncomePLN = 0;
+    if (Array.isArray(data.profiles) && data.profiles.length > 0) {
+        const c = evaluateCouple(data.profiles, rates);
+        const cm = data.commonProfile ? evaluateProfile(data.commonProfile, rates) : null;
+        derivedProfileIncomePLN = (c?.combinedIncomePLN || 0) + (cm?.totalIncomePLN || 0);
+    }
+    const baseIncomePLN = derivedProfileIncomePLN > 0
+        ? derivedProfileIncomePLN
+        : Number(data.settings?.expectedIncomePLN) || 34500;
     const budgetedLivingPLN = (data.categories || [])
         .filter((c) => c.kind === 'expense' && Number(c.monthlyBudgetPLN) > 0)
         .reduce((s, c) => s + Number(c.monthlyBudgetPLN), 0) || 15500;
@@ -396,8 +414,9 @@ export function buildYearForecast(
 
         const investGainPLN = runningInvest * monthlyRet;
         const cashSurplusPLN = baseIncomePLN - monthlySpendPLN - plannedPLN - shockPLN;
-        // Contribution is capped by available cash surplus if negative, or adds to investment pool
-        runningInvest = Math.max(runningInvest + monthlyIbkr + investGainPLN, 0);
+        // Contribution is genuinely capped by available positive cash surplus in shock months
+        const actualContributionPLN = Math.min(monthlyIbkr, Math.max(cashSurplusPLN, 0));
+        runningInvest = Math.max(runningInvest + actualContributionPLN + investGainPLN, 0);
         runningNW += cashSurplusPLN + investGainPLN;
 
         months.push({
@@ -484,16 +503,40 @@ export function moveGroupOrder(draft, groupId, delta) {
     return true;
 }
 
-/** Determine whether an account counts as "Working" (earning return) vs "Lying Idle". */
-export function isAccountWorking(account, groupMap) {
-    if (account.yieldMode === 'working') return true;
-    if (account.yieldMode === 'idle') return false;
-    if (Number(account.apy) > 0) return true;
-    const grp = groupMap.get(account.groupId);
-    return grp?.role === 'working';
+// Historical/structural annual currency drift vs USD (conservative long-run FX drag estimates)
+export const FX_ANNUAL_DRIFT_VS_USD = {
+    USD: 0,
+    EUR: -0.5,
+    PLN: -1.0,
+    KZT: -7.0,
+};
+
+/**
+ * Compute FX- & Polish-tax-adjusted Real USD APY for an account.
+ * - Savings/deposit accounts incur 19% interest tax (Belka tax) unless marked taxFree.
+ * - Accumulating ETFs/investments & equity defer dividend/cap-gains tax until sale.
+ * - Non-USD currencies apply long-run FX drift vs USD (e.g. KZT ~ -7%/yr).
+ */
+export function computeRealUsdApy(account) {
+    const nominalApy = Math.max(Number(account?.apy) || 0, 0);
+    const fxDrift = FX_ANNUAL_DRIFT_VS_USD[account?.currency] ?? 0;
+    const isTaxedInterest = account?.type === 'savings' && !account?.taxFree;
+    const afterTaxNominal = isTaxedInterest ? nominalApy * 0.81 : nominalApy;
+    const realUsd = ((1 + afterTaxNominal / 100) * (1 + fxDrift / 100) - 1) * 100;
+    return Math.round(realUsd * 10) / 10;
 }
 
-/** Capital-efficiency summary: Money Working (earning interest/returns) vs. Lying Idle. */
+/** Determine whether an account counts as "Working" (actively earning positive yield) vs "Lying Idle". */
+export function isAccountWorking(account, groupMap) {
+    if (account.yieldMode === 'idle') return false;
+    if (Number(account.apy) > 0) return true;
+    if (account.yieldMode === 'working') return true;
+    // Do NOT count 0% APY accounts (e.g. 0% crypto dust or unrented cash) as earning return
+    const grp = groupMap.get(account.groupId);
+    return grp?.role === 'working' && account.type !== 'cash' && account.type !== 'everyday' && account.type !== 'crypto';
+}
+
+/** Capital-efficiency summary: Money Working vs. Lying Idle + Real-USD FX/Tax Yield + Risk Radar. */
 export function summarizeWorkingVsIdle(accounts = [], accountGroups = []) {
     const groupMap = new Map(accountGroups.map((g) => [g.id, g]));
     const workingAccounts = [];
@@ -501,8 +544,17 @@ export function summarizeWorkingVsIdle(accounts = [], accountGroups = []) {
 
     for (const acc of accounts) {
         const apy = Math.max(Number(acc.apy) || 0, 0);
+        const realUsdApy = computeRealUsdApy(acc);
         const estAnnualPLN = (Math.max(acc.pln, 0) * apy) / 100;
-        const enriched = { ...acc, apy, estAnnualPLN };
+        const realAnnualPLN = (Math.max(acc.pln, 0) * realUsdApy) / 100;
+        const enriched = {
+            ...acc,
+            apy,
+            realUsdApy,
+            estAnnualPLN,
+            realAnnualPLN,
+            isValueDrag: realUsdApy < 0 && Math.max(acc.pln, 0) > 0,
+        };
         if (isAccountWorking(acc, groupMap)) {
             workingAccounts.push(enriched);
         } else {
@@ -518,7 +570,44 @@ export function summarizeWorkingVsIdle(accounts = [], accountGroups = []) {
     const totalPLN = workingPLN + idlePLN || 1;
 
     const estAnnualReturnPLN = workingAccounts.reduce((s, a) => s + a.estAnnualPLN, 0);
+    const realAnnualReturnPLN = workingAccounts.reduce((s, a) => s + a.realAnnualPLN, 0);
     const weightedApy = workingPLN > 0 ? (estAnnualReturnPLN / workingPLN) * 100 : 0;
+    const weightedRealUsdApy = workingPLN > 0 ? (realAnnualReturnPLN / workingPLN) * 100 : 0;
+
+    // Capital Risk Radar: surface concentration, EM currency, and negative real-yield drags
+    const riskAlerts = [];
+    const kztPLN = accounts.filter((a) => a.currency === 'KZT').reduce((s, a) => s + Math.max(a.pln, 0), 0);
+    const kztPct = Math.round((kztPLN / totalPLN) * 100);
+    if (kztPct > 15) {
+        riskAlerts.push({
+            id: 'risk_kzt',
+            severity: kztPct >= 30 ? 'high' : 'warn',
+            title: `KZT Currency Exposure: ${kztPct}%`,
+            detail: 'EM FX drift (~−7%/yr vs USD) erodes nominal KZT yields. Target <15% KZT.',
+        });
+    }
+
+    for (const acc of accounts) {
+        const sharePct = Math.round((Math.max(acc.pln, 0) / totalPLN) * 100);
+        if (!acc.liquid && sharePct > 20) {
+            riskAlerts.push({
+                id: `risk_illiq_${acc.id}`,
+                severity: 'high',
+                title: `Illiquid Concentration: ${acc.name} (${sharePct}%)`,
+                detail: 'Single illiquid asset exceeds 20% of net worth. Verify cash yield or exit thesis.',
+            });
+        }
+    }
+
+    const valueDragList = workingAccounts.filter((a) => a.isValueDrag);
+    if (valueDragList.length > 0) {
+        riskAlerts.push({
+            id: 'risk_drag',
+            severity: 'warn',
+            title: `${valueDragList.length} Negative Real-USD Asset${valueDragList.length > 1 ? 's' : ''}`,
+            detail: `${valueDragList.map((a) => `${a.name} (${a.realUsdApy}% real USD)`).join(', ')} — loses USD purchasing power after FX drift.`,
+        });
+    }
 
     return {
         workingAccounts,
@@ -529,9 +618,12 @@ export function summarizeWorkingVsIdle(accounts = [], accountGroups = []) {
         idlePct: Math.round((idlePLN / totalPLN) * 100),
         estAnnualReturnPLN: Math.round(estAnnualReturnPLN),
         estMonthlyReturnPLN: Math.round(estAnnualReturnPLN / 12),
+        realAnnualReturnPLN: Math.round(realAnnualReturnPLN),
+        realMonthlyReturnPLN: Math.round(realAnnualReturnPLN / 12),
         weightedApy: Math.round(weightedApy * 10) / 10,
-        // Opportunity cost benchmark: deploying 60% of idle cash at 6% APY
+        weightedRealUsdApy: Math.round(weightedRealUsdApy * 10) / 10,
         idleOpportunity6PctPLN: Math.round(idlePLN * 0.6 * 0.06),
+        riskAlerts,
     };
 }
 
@@ -563,14 +655,17 @@ export function evaluateProfile(profile, rates = FALLBACK_RATES) {
 
     const streams = (profile.incomeStreams || []).map((s) => {
         const amt = Math.max(Number(s.amount) || 0, 0);
+        const taxPct = Math.min(Math.max(Number(s.taxPct) || 0, 0), 60);
+        const netMult = 1 - taxPct / 100;
         if (s.kind === 'hourly') {
             const hrsMo = Math.max(Number(s.hoursPerMonth) || 0, 0);
-            const ratePLN = toPLN(amt, s.currency || 'PLN', rates);
+            const ratePLN = toPLN(amt, s.currency || 'PLN', rates) * netMult;
             const monthlyPLN = ratePLN * hrsMo;
             sideIncomePLN += monthlyPLN;
             sideHoursPerMonth += hrsMo;
             return {
                 ...s,
+                taxPct,
                 monthlyPLN: Math.round(monthlyPLN),
                 hoursPerWeekCalc: hrsMo / WEEKS_PER_MONTH,
                 hoursPerMonthCalc: hrsMo,
@@ -580,12 +675,13 @@ export function evaluateProfile(profile, rates = FALLBACK_RATES) {
         // Fixed monthly salary
         const hrsWk = Math.max(Number(s.hoursPerWeek) || 0, 0);
         const hrsMo = hrsWk * WEEKS_PER_MONTH;
-        const monthlyPLN = toPLN(amt, s.currency || 'PLN', rates);
+        const monthlyPLN = toPLN(amt, s.currency || 'PLN', rates) * netMult;
         const ratePLN = hrsMo > 0 ? monthlyPLN / hrsMo : 0;
         salaryIncomePLN += monthlyPLN;
         salaryHoursPerMonth += hrsMo;
         return {
             ...s,
+            taxPct,
             monthlyPLN: Math.round(monthlyPLN),
             hoursPerWeekCalc: hrsWk,
             hoursPerMonthCalc: hrsMo,
@@ -593,9 +689,45 @@ export function evaluateProfile(profile, rates = FALLBACK_RATES) {
         };
     });
 
+    const blocks = (profile.timeBlocks || []).map((b) => {
+        const days = b.days && typeof b.days === 'object'
+            ? b.days
+            : spreadWeeklyToDays(b.hoursPerWeek, b.label);
+        const normDays = {};
+        let weeklySum = 0;
+        for (const wd of WEEKDAYS) {
+            const v = Math.max(Number(days[wd.key]) || 0, 0);
+            normDays[wd.key] = Math.round(v * 10) / 10;
+            weeklySum += normDays[wd.key];
+        }
+        return {
+            ...b,
+            hourKind: b.hourKind || (b.isWork ? 'work' : 'life'),
+            days: normDays,
+            hoursPerWeek: Math.round(weeklySum * 10) / 10,
+        };
+    });
+
+    const hasExplicitWorkBlock = blocks.some((b) => b.isWork);
+    const workBlockHoursWk = blocks
+        .filter((b) => b.isWork)
+        .reduce((s, b) => s + b.hoursPerWeek, 0);
+    const builderHoursPerWeek = blocks
+        .filter((b) => b.hourKind === 'builder')
+        .reduce((s, b) => s + b.hoursPerWeek, 0);
+    const scheduledNonWorkPerWeek = blocks
+        .filter((b) => !b.isWork)
+        .reduce((s, b) => s + b.hoursPerWeek, 0);
+
     const totalIncomePLN = salaryIncomePLN + sideIncomePLN;
-    const totalWorkHoursPerMonth = salaryHoursPerMonth + sideHoursPerMonth;
-    const totalWorkHoursPerWeek = totalWorkHoursPerMonth / WEEKS_PER_MONTH;
+    const streamWorkHoursPerMonth = salaryHoursPerMonth + sideHoursPerMonth;
+    // Single source of truth: if the profile schedules Work hours in the 7-day Week Plan,
+    // use those live hours so editing Monday Work immediately updates Blended Hourly Worth!
+    const effectiveWorkHoursPerWeek =
+        hasExplicitWorkBlock && workBlockHoursWk > 0
+            ? workBlockHoursWk
+            : streamWorkHoursPerMonth / WEEKS_PER_MONTH;
+    const totalWorkHoursPerMonth = effectiveWorkHoursPerWeek * WEEKS_PER_MONTH;
 
     const baseHourlyPLN = salaryHoursPerMonth > 0 ? salaryIncomePLN / salaryHoursPerMonth : 0;
     const blendedHourlyPLN = totalWorkHoursPerMonth > 0 ? totalIncomePLN / totalWorkHoursPerMonth : 0;
@@ -614,32 +746,6 @@ export function evaluateProfile(profile, rates = FALLBACK_RATES) {
     const netContributionPLN = totalIncomePLN - totalRecurringPLN;
     const netHourlyPLN = totalWorkHoursPerMonth > 0 ? netContributionPLN / totalWorkHoursPerMonth : 0;
 
-    const blocks = (profile.timeBlocks || []).map((b) => {
-        const days = b.days && typeof b.days === 'object'
-            ? b.days
-            : spreadWeeklyToDays(b.hoursPerWeek, b.label);
-        const normDays = {};
-        let weeklySum = 0;
-        for (const wd of WEEKDAYS) {
-            const v = Math.max(Number(days[wd.key]) || 0, 0);
-            normDays[wd.key] = Math.round(v * 10) / 10;
-            weeklySum += normDays[wd.key];
-        }
-        return {
-            ...b,
-            days: normDays,
-            hoursPerWeek: Math.round(weeklySum * 10) / 10,
-        };
-    });
-
-    const hasExplicitWorkBlock = blocks.some((b) => b.isWork);
-    const workBlockHoursWk = blocks
-        .filter((b) => b.isWork)
-        .reduce((s, b) => s + b.hoursPerWeek, 0);
-    const scheduledNonWorkPerWeek = blocks
-        .filter((b) => !b.isWork)
-        .reduce((s, b) => s + b.hoursPerWeek, 0);
-
     // Per-day 24h breakdown for the 7-day colored block week planner
     const dayBreakdown = WEEKDAYS.map((wd) => {
         const dayBlocks = blocks.map((b) => ({
@@ -648,6 +754,7 @@ export function evaluateProfile(profile, rates = FALLBACK_RATES) {
             emoji: b.emoji,
             color: b.color || '#60a5fa',
             isWork: Boolean(b.isWork),
+            hourKind: b.hourKind || (b.isWork ? 'work' : 'life'),
             hours: b.days[wd.key] || 0,
         }));
         const allocated = Math.round(dayBlocks.reduce((s, x) => s + x.hours, 0) * 10) / 10;
@@ -663,25 +770,11 @@ export function evaluateProfile(profile, rates = FALLBACK_RATES) {
 
     const allocatedHoursPerWeek = hasExplicitWorkBlock
         ? workBlockHoursWk + scheduledNonWorkPerWeek
-        : totalWorkHoursPerWeek + scheduledNonWorkPerWeek;
+        : effectiveWorkHoursPerWeek + scheduledNonWorkPerWeek;
     const freeHoursPerWeek = HOURS_PER_WEEK - allocatedHoursPerWeek;
     const freeHoursPerDay = freeHoursPerWeek / 7;
 
     const timeStatus = freeHoursPerWeek < 0 ? 'burnout' : freeHoursPerWeek < 10 ? 'tight' : 'healthy';
-    const moodLabel =
-        freeHoursPerWeek < 0
-            ? 'Burnout risk'
-            : freeHoursPerWeek < 10
-            ? 'On edge'
-            : freeHoursPerWeek < 20
-            ? 'Steady'
-            : 'Energized';
-    const stressLabel =
-        totalWorkHoursPerWeek >= 55 || freeHoursPerWeek < 5
-            ? 'High'
-            : totalWorkHoursPerWeek >= 45 || freeHoursPerWeek < 14
-            ? 'Moderate'
-            : 'Low';
 
     return {
         ...profile,
@@ -694,9 +787,11 @@ export function evaluateProfile(profile, rates = FALLBACK_RATES) {
         totalIncomePLN: Math.round(totalIncomePLN),
         totalRecurringPLN: Math.round(totalRecurringPLN),
         netContributionPLN: Math.round(netContributionPLN),
-        totalWorkHoursPerWeek: Math.round(totalWorkHoursPerWeek * 10) / 10,
+        totalWorkHoursPerWeek: Math.round(effectiveWorkHoursPerWeek * 10) / 10,
         totalWorkHoursPerMonth: Math.round(totalWorkHoursPerMonth * 10) / 10,
         workBlockHoursWk: Math.round(workBlockHoursWk * 10) / 10,
+        builderHoursPerWeek: Math.round(builderHoursPerWeek * 10) / 10,
+        builderHours5Yr: Math.round(builderHoursPerWeek * 260),
         baseHourlyPLN: Math.round(baseHourlyPLN),
         blendedHourlyPLN: Math.round(blendedHourlyPLN),
         netHourlyPLN: Math.round(netHourlyPLN),
@@ -704,8 +799,6 @@ export function evaluateProfile(profile, rates = FALLBACK_RATES) {
         freeHoursPerWeek: Math.round(freeHoursPerWeek * 10) / 10,
         freeHoursPerDay: Math.round(freeHoursPerDay * 10) / 10,
         timeStatus,
-        moodLabel,
-        stressLabel,
     };
 }
 
@@ -717,6 +810,7 @@ export function evaluateCouple(profiles = [], rates = FALLBACK_RATES) {
     const combinedWorkHoursMo = evaluated.reduce((s, p) => s + p.totalWorkHoursPerMonth, 0);
     const combinedHourlyPLN = combinedWorkHoursMo > 0 ? Math.round(combinedIncomePLN / combinedWorkHoursMo) : 0;
     const totalFreeHoursWk = Math.round(evaluated.reduce((s, p) => s + Math.max(p.freeHoursPerWeek, 0), 0) * 10) / 10;
+    const combinedBuilderHoursWk = Math.round(evaluated.reduce((s, p) => s + (p.builderHoursPerWeek || 0), 0) * 10) / 10;
 
     return {
         profiles: evaluated,
@@ -725,18 +819,32 @@ export function evaluateCouple(profiles = [], rates = FALLBACK_RATES) {
         combinedNetPLN: combinedIncomePLN - combinedRecurringPLN,
         combinedHourlyPLN,
         totalFreeHoursWk,
+        combinedBuilderHoursWk,
+        combinedBuilderHours5Yr: Math.round(combinedBuilderHoursWk * 260),
     };
 }
 
+function monthsUntilMonthKey(targetKey, now = new Date()) {
+    if (!targetKey || !targetKey.includes('-')) return 12;
+    const [y, m] = targetKey.split('-').map(Number);
+    const diff = (y - now.getFullYear()) * 12 + (m - (now.getMonth() + 1));
+    return Math.max(1, Math.min(diff, 12));
+}
+
 /**
- * Evaluate the Common / Family profile combining:
+ * Evaluate the Common / Household profile:
  * - Shared recurring bills (Apartment, Food, Utilities, Car, Buffer)
- * - Shared passive/other income streams
- * - Future planned expenses (linked directly to data.planned)
- * - Shared 7-day Family Week colored blocks
+ * - Accurate sinking-fund monthly reserve = sum((amount - saved) / monthsUntil) + TBD count
+ * - Real 5-year passive compounding projection vs $13M age-35 target ("Equity Gap")
  * - Net monthly household investable cashflow
  */
-export function evaluateCommonProfile(commonProfile, coupleEval, planned = [], rates = FALLBACK_RATES) {
+export function evaluateCommonProfile(
+    commonProfile,
+    coupleEval,
+    planned = [],
+    rates = FALLBACK_RATES,
+    { currentNetWorthUSD = 0, targetAge35USD = 13_000_000, now = new Date() } = {}
+) {
     const base = evaluateProfile(commonProfile, rates);
     if (!base) return null;
 
@@ -751,13 +859,18 @@ export function evaluateCommonProfile(commonProfile, coupleEval, planned = [], r
     const openPlanned = (planned || [])
         .filter((p) => !p.done)
         .map((p) => {
-            const amountPLN = p.amount ? Math.round(toPLN(Number(p.amount), p.currency || 'PLN', rates)) : 0;
-            return { ...p, amountPLN };
+            const hasAmount = Number(p.amount) > 0;
+            const amountPLN = hasAmount ? Math.round(toPLN(Number(p.amount), p.currency || 'PLN', rates)) : 0;
+            const unfundedPLN = Math.max(amountPLN - (Number(p.savedPLN) || 0), 0);
+            const monthsLeft = monthsUntilMonthKey(p.month, now);
+            const neededPerMonthPLN = hasAmount ? Math.round(unfundedPLN / monthsLeft) : 0;
+            return { ...p, hasAmount, amountPLN, unfundedPLN, monthsLeft, neededPerMonthPLN };
         })
         .sort((a, b) => (a.month || '').localeCompare(b.month || ''));
 
+    const tbdCount = openPlanned.filter((p) => !p.hasAmount).length;
     const plannedTotalPLN = openPlanned.reduce((s, p) => s + p.amountPLN, 0);
-    const plannedMonthlyReservePLN = Math.round(plannedTotalPLN / 12);
+    const plannedMonthlyReservePLN = openPlanned.reduce((s, p) => s + p.neededPerMonthPLN, 0);
 
     const totalHouseholdIncomePLN = (coupleEval?.combinedIncomePLN || 0) + base.totalIncomePLN;
     const personalRecurringTotalPLN = coupleEval?.combinedRecurringPLN || 0;
@@ -765,8 +878,14 @@ export function evaluateCommonProfile(commonProfile, coupleEval, planned = [], r
     const monthlyCashflowBeforePlannedPLN = totalHouseholdIncomePLN - totalAllExpensesPLN;
     const monthlyInvestableCashflowPLN = monthlyCashflowBeforePlannedPLN - plannedMonthlyReservePLN;
 
-    // Shared week hours total (doesn't require 24h fill; shows how much shared family time is scheduled)
-    const sharedWeekHours = Math.round(base.blocks.reduce((s, b) => s + b.hoursPerWeek, 0) * 10) / 10;
+    // 5-Year passive projection @ 10% USD CAGR vs $13M target (shows Equity Gap honestly)
+    const monthlyInvestUSD = Math.max(toUSD(monthlyInvestableCashflowPLN, 'PLN', rates), 0);
+    const rMo = 0.1 / 12;
+    let proj5YrUSD = Math.max(currentNetWorthUSD, 0);
+    for (let i = 0; i < 60; i++) {
+        proj5YrUSD = proj5YrUSD * (1 + rMo) + monthlyInvestUSD;
+    }
+    const equityGap5YrUSD = Math.max(targetAge35USD - proj5YrUSD, 0);
 
     return {
         ...base,
@@ -777,11 +896,14 @@ export function evaluateCommonProfile(commonProfile, coupleEval, planned = [], r
         personalRecurringTotalPLN,
         totalAllExpensesPLN,
         openPlanned,
+        tbdCount,
         plannedTotalPLN,
         plannedMonthlyReservePLN,
         monthlyCashflowBeforePlannedPLN,
         monthlyInvestableCashflowPLN,
         combinedHourlyPLN,
-        sharedWeekHours,
+        proj5YrPassiveUSD: Math.round(proj5YrUSD),
+        targetAge35USD,
+        equityGap5YrUSD: Math.round(equityGap5YrUSD),
     };
 }

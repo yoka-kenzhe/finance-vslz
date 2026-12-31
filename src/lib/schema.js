@@ -43,12 +43,13 @@ export const ACCOUNT_TYPES = {
     everyday: { label: 'Everyday', hint: 'Checking & daily cards', goal: false, liquid: true },
     savings: { label: 'Savings', hint: 'Deposits & sinking funds', goal: true, liquid: true },
     investments: { label: 'Investments', hint: 'IBKR, ETFs, stocks', goal: true, liquid: true },
+    equity: { label: 'Equity / RSU', hint: 'RSUs, startup equity, angel bets', goal: true, liquid: false },
     cash: { label: 'Cash', hint: 'Physical cash', goal: true, liquid: true },
     crypto: { label: 'Crypto', hint: 'Wallets & exchanges', goal: true, liquid: true },
     property: { label: 'Property', hint: 'Real estate (illiquid)', goal: true, liquid: false },
 };
 
-export const TYPE_ORDER = ['everyday', 'savings', 'investments', 'cash', 'crypto', 'property'];
+export const TYPE_ORDER = ['everyday', 'savings', 'investments', 'equity', 'cash', 'crypto', 'property'];
 
 export const GROUP_ROLES = {
     working: { id: 'working', label: 'Working (Earning Return)', short: 'Working', emoji: '📈', color: '#34d399' },
@@ -85,7 +86,7 @@ export const DEFAULT_ACCOUNT_GROUPS = [
 
 export function inferDefaultGroupId(acc) {
     if (!acc) return 'grp_idle';
-    if (acc.type === 'investments' || acc.type === 'crypto' || acc.type === 'property' || acc.institution === 'ibkr') {
+    if (acc.type === 'investments' || acc.type === 'equity' || acc.type === 'crypto' || acc.type === 'property' || acc.institution === 'ibkr') {
         return 'grp_working';
     }
     if (acc.type === 'savings') {
@@ -97,6 +98,7 @@ export function inferDefaultGroupId(acc) {
 export function inferDefaultApy(acc) {
     if (!acc) return 0;
     if (acc.type === 'investments' || acc.institution === 'ibkr') return 8;
+    if (acc.type === 'equity') return 15;
     if (acc.institution === 'kaspi' && acc.type === 'savings') return 14;
     if (acc.type === 'savings') return 4.5;
     if (acc.type === 'property') return 6;
@@ -204,11 +206,12 @@ export const DEFAULT_PROFILES = [
             { id: 'rec_y_tools', label: 'AI & Dev Tools', emoji: '💻', amount: 40, currency: 'USD', frequency: 'monthly' },
         ],
         timeBlocks: [
-            { id: 'tb_y_sleep', label: 'Sleep', emoji: '😴', color: '#6366f1', days: makeDays(7.5, 7.5, 7.5, 7.5, 7.5, 8.5, 8.5) },
-            { id: 'tb_y_work', label: 'Work & Side Gigs', emoji: '💼', color: '#f97316', isWork: true, days: makeDays(10, 10, 10, 10, 10, 1, 0) },
-            { id: 'tb_y_gym', label: 'Gym & Health', emoji: '🏋️', color: '#22d3ee', days: makeDays(1.5, 0, 1.5, 0, 1.5, 1.5, 0) },
-            { id: 'tb_y_rest', label: 'Rest & Recharge', emoji: '🛋️', color: '#a78bfa', days: makeDays(1.5, 2, 1.5, 2, 1.5, 3, 3) },
-            { id: 'tb_y_family', label: 'Family & Couple', emoji: '❤️', color: '#fb7185', days: makeDays(2, 2, 2, 2, 2.5, 6, 6) },
+            { id: 'tb_y_sleep', label: 'Sleep', emoji: '😴', color: '#6366f1', hourKind: 'life', days: makeDays(7.5, 7.5, 7.5, 7.5, 7.5, 8.5, 8.5) },
+            { id: 'tb_y_work', label: 'Work & Side Gigs', emoji: '💼', color: '#f97316', isWork: true, hourKind: 'work', days: makeDays(10, 10, 10, 10, 10, 1, 0) },
+            { id: 'tb_y_build', label: 'Builder / Asymmetric', emoji: '🚀', color: '#34d399', hourKind: 'builder', days: makeDays(0, 1, 0, 1, 0, 3, 3) },
+            { id: 'tb_y_gym', label: 'Gym & Health', emoji: '🏋️', color: '#22d3ee', hourKind: 'life', days: makeDays(1.5, 0, 1.5, 0, 1.5, 1.5, 0) },
+            { id: 'tb_y_rest', label: 'Rest & Recharge', emoji: '🛋️', color: '#a78bfa', hourKind: 'life', days: makeDays(1.5, 1.5, 1.5, 1.5, 1.5, 2, 2.5) },
+            { id: 'tb_y_family', label: 'Family & Couple', emoji: '❤️', color: '#fb7185', hourKind: 'life', days: makeDays(2, 2, 2, 2, 2.5, 6, 6) },
         ],
     },
     {
@@ -226,11 +229,12 @@ export const DEFAULT_PROFILES = [
             { id: 'rec_a_subs', label: 'Apps & Learning', emoji: '📚', amount: 120, currency: 'PLN', frequency: 'monthly' },
         ],
         timeBlocks: [
-            { id: 'tb_a_sleep', label: 'Sleep', emoji: '😴', color: '#6366f1', days: makeDays(8, 8, 8, 8, 8, 8.5, 8.5) },
-            { id: 'tb_a_work', label: 'Work', emoji: '💼', color: '#f97316', isWork: true, days: makeDays(8, 8, 8, 8, 8, 0, 0) },
-            { id: 'tb_a_gym', label: 'Movement & Health', emoji: '🧘', color: '#22d3ee', days: makeDays(1, 0, 1.5, 0, 1, 1.5, 0) },
-            { id: 'tb_a_rest', label: 'Rest & Self-Time', emoji: '☕', color: '#a78bfa', days: makeDays(2, 2.5, 2, 2.5, 2, 3, 3) },
-            { id: 'tb_a_family', label: 'Family & Couple', emoji: '❤️', color: '#fb7185', days: makeDays(2, 2, 2, 2, 2.5, 6, 6) },
+            { id: 'tb_a_sleep', label: 'Sleep', emoji: '😴', color: '#6366f1', hourKind: 'life', days: makeDays(8, 8, 8, 8, 8, 8.5, 8.5) },
+            { id: 'tb_a_work', label: 'Work', emoji: '💼', color: '#f97316', isWork: true, hourKind: 'work', days: makeDays(8, 8, 8, 8, 8, 0, 0) },
+            { id: 'tb_a_build', label: 'Growth & Projects', emoji: '🚀', color: '#34d399', hourKind: 'builder', days: makeDays(0, 1, 0, 1, 0, 2, 2) },
+            { id: 'tb_a_gym', label: 'Movement & Health', emoji: '🧘', color: '#22d3ee', hourKind: 'life', days: makeDays(1, 0, 1.5, 0, 1, 1.5, 0) },
+            { id: 'tb_a_rest', label: 'Rest & Self-Time', emoji: '☕', color: '#a78bfa', hourKind: 'life', days: makeDays(2, 2, 2, 2, 2, 3, 3) },
+            { id: 'tb_a_family', label: 'Family & Couple', emoji: '❤️', color: '#fb7185', hourKind: 'life', days: makeDays(2, 2, 2, 2, 2.5, 6, 6) },
         ],
     },
 ];

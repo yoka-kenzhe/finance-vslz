@@ -13,6 +13,7 @@ import {
     Globe,
     Layers,
     ArrowRightLeft,
+    AlertTriangle,
 } from 'lucide-react';
 import { formatMoney, fromPLN } from '../currencyService';
 import { INSTITUTIONS, ACCOUNT_TYPES, GROUP_ROLES, DEFAULT_ACCOUNT_GROUPS } from '../lib/schema';
@@ -404,7 +405,7 @@ export default function AccountsView({
                     </div>
                 </div>
 
-                {/* Multi-currency exposure bar */}
+                    {/* Multi-currency exposure bar */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, fontSize: '0.78rem' }}>
                         <span className="muted" style={{ fontWeight: 600 }}>Currency Exposure</span>
@@ -428,6 +429,35 @@ export default function AccountsView({
                     </div>
                 </div>
             </section>
+
+            {/* CAPITAL RISK RADAR (Surfaces EM FX concentration, illiquid traps, and negative real-USD yield) */}
+            {efficiency.riskAlerts && efficiency.riskAlerts.length > 0 && (
+                <section className="card" style={{ padding: '14px 18px', borderColor: 'rgba(251, 191, 36, 0.35)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.82rem', fontWeight: 700, color: 'var(--gold)' }}>
+                        <AlertTriangle size={15} />
+                        <span>Capital Risk Radar ({efficiency.riskAlerts.length})</span>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 8 }}>
+                        {efficiency.riskAlerts.map((alert) => (
+                            <div
+                                key={alert.id}
+                                style={{
+                                    padding: '10px 12px',
+                                    borderRadius: 12,
+                                    background: alert.severity === 'high' ? 'rgba(251, 113, 133, 0.09)' : 'rgba(251, 191, 36, 0.08)',
+                                    border: `1px solid ${alert.severity === 'high' ? 'rgba(251, 113, 133, 0.32)' : 'rgba(251, 191, 36, 0.28)'}`,
+                                    fontSize: '0.76rem',
+                                }}
+                            >
+                                <div style={{ fontWeight: 700, color: alert.severity === 'high' ? 'var(--rose)' : 'var(--gold)' }}>
+                                    {alert.title}
+                                </div>
+                                <div className="muted" style={{ marginTop: 2 }}>{alert.detail}</div>
+                            </div>
+                        ))}
+                    </div>
+                </section>
+            )}
 
             {/* SUB-TABS BAR */}
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
@@ -652,18 +682,18 @@ export default function AccountsView({
                                 <div className="num" style={{ fontSize: '1.45rem', fontWeight: 800, marginTop: 4 }}>
                                     {fmt(efficiency.workingPLN)}
                                 </div>
-                                <div className="muted num" style={{ fontSize: '0.76rem', marginTop: 3 }}>
-                                    Weighted avg yield: <strong className="text-emerald">~{efficiency.weightedApy}% APY</strong>
+                                <div className="muted num" style={{ fontSize: '0.75rem', marginTop: 3 }}>
+                                    Nominal ~{efficiency.weightedApy}% · <strong className={efficiency.weightedRealUsdApy >= 4 ? 'text-emerald' : 'text-gold'}>Real USD ~{efficiency.weightedRealUsdApy}%</strong>
                                 </div>
                             </div>
 
                             <div style={{ padding: 14, borderRadius: 15, background: 'var(--surface-2)', border: '1px solid var(--border)' }}>
-                                <div className="eyebrow">💰 Est. Passive Return</div>
-                                <div className="num text-emerald" style={{ fontSize: '1.45rem', fontWeight: 800, marginTop: 4 }}>
-                                    +{fmt(efficiency.estAnnualReturnPLN)} <span className="faint" style={{ fontSize: '0.8rem', fontWeight: 600 }}>/ yr</span>
+                                <div className="eyebrow">💰 Real USD Passive Return</div>
+                                <div className={`num ${efficiency.realAnnualReturnPLN >= 0 ? 'text-emerald' : 'text-rose'}`} style={{ fontSize: '1.45rem', fontWeight: 800, marginTop: 4 }}>
+                                    {fmt(efficiency.realAnnualReturnPLN, { sign: true })} <span className="faint" style={{ fontSize: '0.8rem', fontWeight: 600 }}>/ yr</span>
                                 </div>
-                                <div className="muted num" style={{ fontSize: '0.76rem', marginTop: 3 }}>
-                                    ≈ <strong style={{ color: 'var(--text)' }}>+{fmt(efficiency.estMonthlyReturnPLN)} / mo</strong> working for your family
+                                <div className="muted num" style={{ fontSize: '0.75rem', marginTop: 3 }}>
+                                    Nominal +{fmt(efficiency.estAnnualReturnPLN)}/yr (before FX & 19% tax)
                                 </div>
                             </div>
 
@@ -742,11 +772,11 @@ export default function AccountsView({
                                                         </div>
                                                     </div>
                                                     <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                                                        <div className="num text-emerald" style={{ fontWeight: 800, fontSize: '0.9rem' }}>
-                                                            +{fmt(acc.estAnnualPLN)}/yr
+                                                        <div className={`num ${acc.isValueDrag ? 'text-rose' : 'text-emerald'}`} style={{ fontWeight: 800, fontSize: '0.9rem' }}>
+                                                            {fmt(acc.realAnnualPLN, { sign: true })}/yr
                                                         </div>
                                                         <div className="faint num" style={{ fontSize: '0.72rem' }}>
-                                                            +{fmt(acc.estAnnualPLN / 12)}/mo
+                                                            {acc.isValueDrag ? `⚠ ${acc.realUsdApy}% real USD` : `~${acc.realUsdApy}% real USD`}
                                                         </div>
                                                     </div>
                                                 </div>

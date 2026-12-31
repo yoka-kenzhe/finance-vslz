@@ -427,7 +427,7 @@ button {
   color: var(--rose);
 }
 .btn-danger:hover { background: rgba(251, 113, 133, 0.24); }
-.btn-sm { padding: 6px 11px; font-size: 0.76rem; border-radius: 10px; }
+.btn-sm { padding: 6px 11px; font-size: 0.76rem; border-radius: 10px; white-space: nowrap; flex-shrink: 0; }
 
 /* ---------- Workspace Shell ---------- */
 .workspace {
@@ -987,13 +987,64 @@ input[type="range"] {
 }
 
 /* ---------- Us / Personal Profiles Hero ---------- */
-.profile-hero-grid {
+/* ---------- Compact 1-Row Us Profile Switcher ---------- */
+.us-switcher {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-  max-width: 720px;
-  width: 100%;
-  margin: 0 auto;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 5px;
+  border-radius: 18px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.us-switch-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 13px;
+  border: 1.5px solid transparent;
+  text-align: left;
+  min-width: 0;
+  transition: background 0.16s, border-color 0.16s;
+}
+.us-switch-btn:hover {
+  background: var(--surface-2);
+}
+.us-switch-btn.is-active {
+  background: rgba(255, 255, 255, 0.065);
+  border-color: var(--prof-accent, var(--emerald));
+}
+.us-switch-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.us-switch-meta strong {
+  font-size: 0.88rem;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.us-switch-meta span {
+  font-size: 0.72rem;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 600px) {
+  .us-switch-btn {
+    flex-direction: column;
+    gap: 5px;
+    padding: 8px 6px;
+    text-align: center;
+  }
+  .us-switch-meta span {
+    display: none;
+  }
 }
 .profile-hero-grid-3 {
   display: grid;
@@ -1265,9 +1316,9 @@ input[type="range"] {
   flex-shrink: 0;
 }
 .step-btn {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
   display: grid;
   place-items: center;
   background: var(--surface);

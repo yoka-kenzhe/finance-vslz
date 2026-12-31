@@ -9,6 +9,7 @@ import {
     accountsWithBalances,
     reorderAccount,
     moveGroupOrder,
+    computeRealUsdApy,
     summarizeWorkingVsIdle,
     evaluateProfile,
     evaluateCouple,
@@ -211,7 +212,7 @@ describe('Categorization, deduplication, and analytics', () => {
         expect(summary.safeDailyPLN).toBeGreaterThan(0);
     });
 
-    it('builds a 12-month 2027 forecast incorporating planned trips and IBKR compounding', () => {
+    it('builds a 12-month 2027 forecast incorporating planned trips, profile income sync, and shock-month IBKR cap', () => {
         const doc = seedDataV3();
         const fBase = buildYearForecast(doc, FALLBACK_RATES, { year: 2027, spendAdjustPct: 0, ibkrMonthlyPLN: 14000, ibkrReturnPct: 8 });
         const fCut = buildYearForecast(doc, FALLBACK_RATES, { year: 2027, spendAdjustPct: -15, ibkrMonthlyPLN: 14000, ibkrReturnPct: 8 });
@@ -219,6 +220,28 @@ describe('Categorization, deduplication, and analytics', () => {
         expect(fBase.months).toHaveLength(12);
         expect(fBase.totalPlannedYearPLN).toBeGreaterThan(0);
         expect(fCut.endNetWorthPLN).toBeGreaterThan(fBase.endNetWorthPLN);
+        // Auto-derived from Us profiles (Yernar + Ayazhan)
+        expect(fBase.baseIncomePLN).toBeGreaterThan(50000);
+
+        // Huge negative cashflow shock in July should NOT compound phantom IBKR contributions
+        const fShock = buildYearForecast(doc, FALLBACK_RATES, {
+            year: 2027,
+            ibkrMonthlyPLN: 14000,
+            ibkrReturnPct: 8,
+            extraShockPLN: 120000,
+            extraShockMonth: 7,
+        });
+        expect(fShock.months[6].cashSurplusPLN).toBeLessThan(0);
+        // Net worth drops by 120,000 shock PLUS lost compounding on the skipped 14,000 July IBKR contribution
+        expect(fShock.endNetWorthPLN).toBeLessThan(fBase.endNetWorthPLN - 120000);
+    });
+
+    it('separates True Bank Cash (excluding IBKR equities) from liquidNetWorthPLN', () => {
+        const doc = seedDataV3();
+        const summary = summarizeMonth(doc, FALLBACK_RATES, '2026-12');
+        expect(summary.trueCashPLN).toBeGreaterThan(0);
+        // Liquid Net Worth includes IBKR stocks (~170k+ PLN), True Bank Cash must be strictly smaller
+        expect(summary.trueCashPLN).toBeLessThan(summary.liquidNetWorthPLN);
     });
 
     it('flags unknown expense merchants for 1-tap inbox review', () => {
@@ -264,7 +287,15 @@ describe('Account groups, drag reorder, and Working vs Idle capital efficiency',
         expect(doc.accountGroups[0].id).toBe('grp_idle');
     });
 
-    it('computes Working vs Idle split, weighted APY, and passive return accurately', () => {
+    it('computes Working vs Idle split, FX/tax-adjusted Real USD APY, and Capital Risk Radar alerts', () => {
+        // Real USD APY math:
+        // Kaspi KZT 14% savings: 14 * 0.81 = 11.34% after-tax -> (1.1134 * 0.93 - 1) * 100 = 3.5% real USD
+        expect(computeRealUsdApy({ type: 'savings', currency: 'KZT', apy: 14 })).toBeCloseTo(3.5, 1);
+        // Astana KZT 6% rental property (no savings Belka tax, -7% FX drift): (1.06 * 0.93 - 1) = -1.4% real USD (value drag!)
+        expect(computeRealUsdApy({ type: 'property', currency: 'KZT', apy: 6 })).toBeCloseTo(-1.4, 1);
+        // IBKR USD 8% ETF: 0% FX drift, deferred cap-gains = 8.0% real USD
+        expect(computeRealUsdApy({ type: 'investments', currency: 'USD', apy: 8 })).toBe(8);
+
         const doc = seedDataV3();
         const enriched = accountsWithBalances(doc, FALLBACK_RATES);
         const eff = summarizeWorkingVsIdle(enriched, doc.accountGroups);
@@ -275,7 +306,18 @@ describe('Account groups, drag reorder, and Working vs Idle capital efficiency',
         expect(eff.workingPct + eff.idlePct).toBeLessThanOrEqual(101);
         expect(eff.estAnnualReturnPLN).toBeGreaterThan(0);
         expect(eff.weightedApy).toBeGreaterThan(0);
+        expect(eff.weightedRealUsdApy).toBeLessThan(eff.weightedApy);
         expect(eff.idleOpportunity6PctPLN).toBeGreaterThan(0);
+
+        // Risk Radar triggers KZT exposure & illiquid concentration warnings when thresholds exceeded
+        const riskyAccounts = [
+            { id: 'a_apt', name: 'Astana Apt', type: 'property', currency: 'KZT', apy: 6, liquid: false, pln: 500000, groupId: 'grp_working' },
+            { id: 'a_ibkr', name: 'IBKR', type: 'investments', currency: 'USD', apy: 8, liquid: true, pln: 200000, groupId: 'grp_working' },
+        ];
+        const riskyEff = summarizeWorkingVsIdle(riskyAccounts, doc.accountGroups);
+        expect(riskyEff.riskAlerts.some((r) => r.id === 'risk_kzt')).toBe(true);
+        expect(riskyEff.riskAlerts.some((r) => r.id === 'risk_illiq_a_apt')).toBe(true);
+        expect(riskyEff.riskAlerts.some((r) => r.id === 'risk_drag')).toBe(true);
     });
 });
 
@@ -356,21 +398,56 @@ describe('Personal evaluations (Us tab: income, hourly worth, recurring, 168h bu
         expect(overworked.timeStatus).toBe('burnout');
     });
 
-    it('evaluates Common / Family profile combining shared bills, personal recurring, and future planned reserve', () => {
+    it('syncs Week Plan Work hours into Blended Hourly Worth, applies optional taxPct, and tracks Builder hours', () => {
+        const rates = { USD: 1, PLN: 4.0, KZT: 500, EUR: 0.9 };
+        const profile = {
+            id: 'yernar',
+            incomeStreams: [
+                { id: 's1', label: 'Netflix', kind: 'salary', amount: 50000, currency: 'PLN', hoursPerWeek: 50, taxPct: 20 },
+            ],
+            recurringExpenses: [],
+            timeBlocks: [
+                { id: 'w1', label: 'Work', isWork: true, hourKind: 'work', days: { mon: 8, tue: 8, wed: 8, thu: 8, fri: 8, sat: 0, sun: 0 } }, // 40h/wk override!
+                { id: 'b1', label: 'Builder', hourKind: 'builder', days: { mon: 0, tue: 1, wed: 1, thu: 1, fri: 0, sat: 3, sun: 3 } }, // 9h/wk
+                { id: 'sl', label: 'Sleep', hourKind: 'life', days: { mon: 8, tue: 8, wed: 8, thu: 8, fri: 8, sat: 8, sun: 8 } },
+            ],
+        };
+        const ev = evaluateProfile(profile, rates);
+        // 50,000 gross * (1 - 0.20) = 40,000 net
+        expect(ev.totalIncomePLN).toBe(40000);
+        // Uses 40h/wk from Week Plan Work block (NOT 50h/wk from salary stream)
+        expect(ev.totalWorkHoursPerWeek).toBe(40);
+        expect(ev.blendedHourlyPLN).toBe(Math.round(40000 / (40 * 4.3333)));
+        expect(ev.builderHoursPerWeek).toBe(9);
+        expect(ev.builderHours5Yr).toBe(9 * 260);
+    });
+
+    it('evaluates Common / Family profile with per-item sinking reserve, TBD count, and 5-year $13M equity gap', () => {
         const doc = seedDataV3();
         const couple = evaluateCouple(doc.profiles, FALLBACK_RATES);
-        const common = evaluateCommonProfile(doc.commonProfile, couple, doc.planned, FALLBACK_RATES);
+        const now = new Date('2026-12-31T12:00:00Z');
+        const planned = [
+            { id: 'p1', label: 'Italy Trip', month: '2027-04', amount: 8000, savedPLN: 2000, currency: 'PLN', done: false }, // 4 mo away -> 6000/4 = 1500/mo
+            { id: 'p2', label: 'Parents Visit', month: '2027-07', amount: null, currency: 'PLN', done: false }, // TBD
+        ];
+        const common = evaluateCommonProfile(doc.commonProfile, couple, planned, FALLBACK_RATES, {
+            currentNetWorthUSD: 100000,
+            targetAge35USD: 13_000_000,
+            now,
+        });
 
-        expect(common.sharedRecurringPLN).toBeGreaterThan(10000); // Rent + Food + Utils + Dining + Transport + Buffer
-        expect(common.openPlanned.length).toBeGreaterThan(0);
-        expect(common.plannedTotalPLN).toBeGreaterThan(0);
-        expect(common.plannedMonthlyReservePLN).toBe(Math.round(common.plannedTotalPLN / 12));
+        expect(common.sharedRecurringPLN).toBeGreaterThan(10000);
+        expect(common.openPlanned).toHaveLength(2);
+        expect(common.tbdCount).toBe(1);
+        expect(common.plannedTotalPLN).toBe(8000);
+        expect(common.plannedMonthlyReservePLN).toBe(1500);
         expect(common.monthlyInvestableCashflowPLN).toBe(
             common.totalHouseholdIncomePLN -
                 common.sharedRecurringPLN -
                 common.personalRecurringTotalPLN -
                 common.plannedMonthlyReservePLN
         );
-        expect(common.sharedWeekHours).toBeGreaterThan(0);
+        expect(common.proj5YrPassiveUSD).toBeGreaterThan(100000);
+        expect(common.equityGap5YrUSD).toBe(13_000_000 - common.proj5YrPassiveUSD);
     });
 });

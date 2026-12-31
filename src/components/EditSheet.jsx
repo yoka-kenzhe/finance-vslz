@@ -72,6 +72,7 @@ function initialForm(target, data) {
             streamKind: s?.kind ?? 'salary',
             amount: s ? String(s.amount) : '',
             currency: s?.currency ?? 'PLN',
+            taxPct: s?.taxPct ? String(s.taxPct) : '0',
             hoursPerWeek: s?.hoursPerWeek !== undefined ? String(s.hoursPerWeek) : target.profileId === 'family' ? '0' : '40',
             hoursPerMonth: s?.hoursPerMonth ? String(s.hoursPerMonth) : '4',
             note: s?.note ?? '',
@@ -252,6 +253,7 @@ export default function EditSheet({ target, onClose, data, rates, update }) {
                         kind: isHourly ? 'hourly' : 'salary',
                         amount: Math.max(toNum(form.amount) || 0, 0),
                         currency: form.currency || 'PLN',
+                        taxPct: Math.min(Math.max(toNum(form.taxPct) || 0, 0), 60),
                         hoursPerWeek: isHourly ? undefined : Math.max(toNum(form.hoursPerWeek) || 0, 0),
                         hoursPerMonth: isHourly ? Math.max(toNum(form.hoursPerMonth) || 0, 0) : undefined,
                         note: form.note.trim(),
@@ -425,12 +427,23 @@ export default function EditSheet({ target, onClose, data, rates, update }) {
 
     const groupsList = data.accountGroups?.length ? data.accountGroups : DEFAULT_ACCOUNT_GROUPS;
 
+    const modalTitle =
+        kind === 'personalRecurring' && target?.profileId === 'family'
+            ? isNew
+                ? 'New Shared Bill'
+                : 'Edit Shared Bill'
+            : kind === 'incomeStream' && target?.profileId === 'family'
+            ? isNew
+                ? 'New Shared Income'
+                : 'Edit Shared Income'
+            : TITLES[kind]?.[isNew ? 0 : 1];
+
     return (
         <dialog ref={dialogRef} className="sheet" closedby="any" aria-labelledby="edit-sheet-title">
             {open && (
                 <form className="sheet-inner" onSubmit={handleSave}>
                     <div className="sheet-head">
-                        <h1 id="edit-sheet-title">{TITLES[kind][isNew ? 0 : 1]}</h1>
+                        <h1 id="edit-sheet-title">{modalTitle}</h1>
                         <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
                             <X size={18} />
                         </button>
@@ -599,9 +612,13 @@ export default function EditSheet({ target, onClose, data, rates, update }) {
                                     </div>
                                 )}
                                 <div className="field">
-                                    <label htmlFor="ed-inc-note">Note (optional)</label>
-                                    <input id="ed-inc-note" className="input" value={form.note ?? ''} onChange={set('note')} placeholder="e.g. Net / after tax" />
+                                    <label htmlFor="ed-inc-tax">Tax % (0 = already Net)</label>
+                                    <input id="ed-inc-tax" className="input num" inputMode="decimal" value={form.taxPct ?? '0'} onChange={set('taxPct')} placeholder="0 or e.g. 12 / 32" />
                                 </div>
+                            </div>
+                            <div className="field">
+                                <label htmlFor="ed-inc-note">Note (optional)</label>
+                                <input id="ed-inc-note" className="input" value={form.note ?? ''} onChange={set('note')} placeholder="e.g. UoP Net, B2B Ryczałt 12%" />
                             </div>
                         </>
                     )}
@@ -614,8 +631,15 @@ export default function EditSheet({ target, onClose, data, rates, update }) {
                                     <input id="ed-pr-emoji" className="input" style={{ textAlign: 'center' }} maxLength={4} value={form.emoji ?? ''} onChange={set('emoji')} />
                                 </div>
                                 <div className="field">
-                                    <label htmlFor="ed-pr-label">Expense Name</label>
-                                    <input id="ed-pr-label" className="input" autoFocus={isNew} value={form.label ?? ''} onChange={set('label')} placeholder="e.g. Gym, Barber, Pilates, Therapy…" />
+                                    <label htmlFor="ed-pr-label">{target?.profileId === 'family' ? 'Shared Bill Name' : 'Expense Name'}</label>
+                                    <input
+                                        id="ed-pr-label"
+                                        className="input"
+                                        autoFocus={isNew}
+                                        value={form.label ?? ''}
+                                        onChange={set('label')}
+                                        placeholder={target?.profileId === 'family' ? 'e.g. Apartment Rent, Groceries, Utilities…' : 'e.g. Gym, Barber, Pilates, Therapy…'}
+                                    />
                                 </div>
                             </div>
                             <div className="field-row">

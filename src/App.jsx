@@ -216,6 +216,7 @@ export default function App() {
                                 summary={summary}
                                 rates={rates}
                                 displayCurrency={displayCurrency}
+                                onChangeView={handleChangeView}
                                 onEdit={setEditTarget}
                                 update={update}
                             />
